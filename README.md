@@ -8,10 +8,14 @@ A personal Android app that shows live glucose readings from a CGM sensor (built
 
 **Direct (Ottai M8):** GCM Reader can connect to the sensor itself, with no other app needed.
 
-1. Apply the sensor and start it in the official Ottai app, as usual. GCM Reader never activates, binds or unbinds a sensor.
-2. In GCM Reader, sign in with your Ottai account. The app asks Ottai once for this sensor's keys and glucose formula. Your password isn't saved.
-3. Close the Ottai app, because only one app can stay connected to the sensor. Then tap **Start reading**. A notification shows the latest value, and reading continues in the background and after a reboot.
-4. When you start a new sensor, tap **Find my sensor** again.
+You don't need the Ottai app installed. You only need an Ottai account, because each sensor's keys come from Ottai's servers.
+
+1. In GCM Reader, sign in with your Ottai account email and password. Your password isn't saved.
+2. **New sensor:** apply it, then hold the phone against it for a few seconds with NFC on to wake it. Tap **Start a new sensor…**, enter the 12-character code from the box, and tap **Prepare**. Then confirm **Start sensor**. This starts the sensor's 15-day life and can't be undone. Readings appear after about 10 minutes of warm-up.
+3. **A sensor that's already running:** tap **Find my sensor**, then **Start reading**.
+4. A notification shows the latest value. Reading continues in the background and after a reboot. If the Ottai app is installed, close it, because only one app can be connected to the sensor at a time.
+
+Newer M8 firmware gets its keys through a handshake that Ottai's servers take part in, and GCM Reader handles it automatically. GCM Reader never updates firmware, extends a sensor past its rated life, or unlinks sensors from your account.
 
 If something goes wrong, use **Share log**. Passwords, tokens and keys are never written to the log.
 

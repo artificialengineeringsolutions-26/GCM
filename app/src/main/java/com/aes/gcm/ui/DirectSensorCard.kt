@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aes.gcm.ottai.OttaiBleReader
 import com.aes.gcm.ottai.OttaiRegistry
 import com.aes.gcm.ottai.OttaiSetup
 import com.aes.gcm.service.SensorService
@@ -57,6 +59,9 @@ fun DirectSensorCard() {
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val serviceStatus by SensorService.status.collectAsStateWithLifecycle()
+    var newCode by remember { mutableStateOf("") }
+    var showNew by remember { mutableStateOf(false) }
+    var confirmFor by remember { mutableStateOf<String?>(null) }
 
     val permissions = remember {
         buildList {
@@ -77,8 +82,8 @@ fun DirectSensorCard() {
     WhiteCard {
         Text("Read the sensor directly", fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Text(
-            "GCM Reader connects to your Ottai sensor itself. Start each new sensor in the Ottai app first, " +
-                "then close the Ottai app, because only one app can be connected to the sensor at a time.",
+            "GCM Reader connects to your Ottai sensor itself and can start new sensors, so the Ottai app isn't needed. " +
+                "If the Ottai app is installed, close it: only one app can be connected to the sensor at a time.",
             color = Color(0xFF444A52), fontSize = 14.sp, lineHeight = 20.sp,
             modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
         )
@@ -163,6 +168,34 @@ fun DirectSensorCard() {
                     },
                 ) { Text("Find my sensor") }
             }
+            TextButton(onClick = { showNew = !showNew }) { Text(if (showNew) "Hide new sensor" else "Start a new sensor…") }
+            if (showNew) {
+                Text(
+                    "1. Apply the sensor.\n2. Hold the phone's back against the sensor for a few seconds to wake it (NFC on).\n" +
+                        "3. Enter the 12-character code from the sensor box and tap Prepare.",
+                    fontSize = 13.sp, color = Color(0xFF444A52), lineHeight = 19.sp,
+                )
+                OutlinedTextField(
+                    value = newCode, onValueChange = { newCode = it.trim().uppercase() }, singleLine = true,
+                    label = { Text("Code on the sensor box") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+                Button(
+                    enabled = !busy && newCode.length >= 12,
+                    onClick = {
+                        busy = true
+                        message = "Checking the sensor with Ottai…"
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { OttaiSetup.prepareNewSensor(ctx, newCode) }
+                            message = r.message
+                            if (r.ok) { sensorId = r.sensorId; confirmFor = r.sensorId }
+                            if (!OttaiSetup.isSignedIn(ctx)) signedIn = false
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text("Prepare") }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { shareLog(ctx) }) { Text("Share log") }
                 TextButton(onClick = {
@@ -170,6 +203,28 @@ fun DirectSensorCard() {
                     OttaiSetup.signOut(ctx); signedIn = false; message = "Signed out"
                 }) { Text("Sign out") }
             }
+        }
+        confirmFor?.let { id ->
+            AlertDialog(
+                onDismissRequest = { confirmFor = null },
+                title = { Text("Start this sensor?") },
+                text = {
+                    Text(
+                        "Starting sensor ${id.takeLast(4)} begins its 15-day life and can't be undone. " +
+                            "Keep the phone next to it until the app says it has started. Readings appear after a short warm-up.",
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        OttaiBleReader.armActivation(ctx, id, true)
+                        confirmFor = null
+                        showNew = false
+                        if (running) SensorService.stop(ctx)
+                        if (hasBluetoothPermission(ctx)) { SensorService.start(ctx); running = true } else launcher.launch(permissions)
+                    }) { Text("Start sensor") }
+                },
+                dismissButton = { TextButton(onClick = { confirmFor = null }) { Text("Not now") } },
+            )
         }
         message?.let { Text(it, fontSize = 13.sp, color = GcmColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
     }

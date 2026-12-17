@@ -83,7 +83,7 @@ class SensorService : Service() {
         val id = OttaiRegistry.loadCurrentSensorId(this)
         val address = OttaiRegistry.loadCurrentAddress(this)
         val materials = id?.let { OttaiRegistry.loadMaterials(this, it) }
-        if (id == null || address == null || materials == null) {
+        if (id == null || address == null || (materials == null && !OttaiRegistry.isV3Pending(this, id))) {
             setStatus("No sensor set up. Sign in and tap Find my sensor.")
             stopSelf()
             return

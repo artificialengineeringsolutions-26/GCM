@@ -170,6 +170,12 @@ object OttaiRegistry {
         }.getOrNull()
     }
 
+    /** Set when the sensor needs the server-mediated V3 handshake to obtain its keys. */
+    fun saveV3Pending(c: Context, sensorId: String, pending: Boolean) {
+        prefs(c).edit().putBoolean("v3_pending_$sensorId", pending).apply()
+    }
+    fun isV3Pending(c: Context, sensorId: String): Boolean = prefs(c).getBoolean("v3_pending_$sensorId", false)
+
     /** The sensor GCM Reader reads: canonical 12-hex id and the Android BLE address. */
     fun saveCurrentSensor(c: Context, sensorId: String?, address: String?) {
         prefs(c).edit().putString("current_sensor", sensorId).putString("current_address", address).apply()

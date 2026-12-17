@@ -980,6 +980,20 @@ object OttaiCloudClient {
         return DeviceLookup(resp.body?.takeIf { resp.failure == null }?.let { parseDeviceResp(it) }, resp.failure)
     }
 
+    /** GCM Reader: the account's bound sensor even when the server withholds keyA (V3 firmware). */
+    internal fun getBindDeviceLenient(ctx: Context): DeviceLookup<DeviceResp> {
+        val ts = now()
+        val resp = httpGetWithResult(
+            base(ctx) + OttaiConstants.EP_GET_BIND_DEVICE,
+            emptyMap(),
+            headers(ctx, ts, base(ctx)),
+        )
+        return DeviceLookup(
+            resp.body?.takeIf { resp.failure == null }?.let { parseDeviceResp(it, requireKeyA = false) },
+            resp.failure,
+        )
+    }
+
     /** One row of GET /deviceBind/list — a sensor the account has bound (now or before). */
     data class DeviceSummary(
         val mac: String,

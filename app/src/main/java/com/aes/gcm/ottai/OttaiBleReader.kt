@@ -10,9 +10,14 @@
 //   -> derive ECDH session key -> read command status (d78d0706): 3 = running
 //   -> read live (2aa7) + live notifications every minute, history requests (ccecb015)
 //
-// Deliberately NOT included: activation, lifetime writes, the destructive service,
-// firmware updates and cloud unbinding. A sensor that isn't running (status < 3) is left
-// alone and the user is told to start it in the Ottai app. A status of 4+ means it ended.
+// Two extra paths, both following JugglucoNG:
+//  * V3 key handshake: newer M8 firmware has no keys in the cloud until the phone relays the
+//    sensor's auth challenge to Ottai (/cgmAuth/verify), writes Ottai's answer back, and then
+//    calls bindV3, which returns the keys. The reader then reconnects with them.
+//  * Activation, only when the user armed it for this sensor and the sensor reports status 0..2:
+//    RTC -> maxActive (Ottai's own rated lifetime only, never extended) -> retain time -> start
+//    command. This is irreversible: the 15-day clock starts.
+// Never included: firmware updates, lifetime extension and cloud unbinding.
 
 package com.aes.gcm.ottai
 
@@ -41,7 +46,7 @@ class OttaiBleReader(
     context: Context,
     private val sensorId: String,
     private val address: String,
-    private val materials: OttaiRegistry.DeviceMaterials,
+    initialMaterials: OttaiRegistry.DeviceMaterials?,
     private val onSamples: (List<OttaiSample>) -> Unit,
     private val onStatus: (String) -> Unit,
 ) : BluetoothGattCallback() {
@@ -58,6 +63,17 @@ class OttaiBleReader(
         /** On first connect, backfill up to this many minutes of history. */
         const val INITIAL_HISTORY_RECORDS = 12 * 60
         const val PREFS = "ottai_reader"
+        const val DEFAULT_RATED_LIFETIME_MS = 15L * 24 * 3600 * 1000
+        const val DEFAULT_RETAIN_MS = OttaiConstants.DEFAULT_RETAIN_TIME_MS
+        val EMPTY_MATERIALS = OttaiRegistry.DeviceMaterials("", "", "", 0L, "", 0)
+
+        /** Arm or disarm the one-time start of a new sensor. Only the user's confirm arms it. */
+        fun armActivation(ctx: Context, sensorId: String, armed: Boolean) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean("activate_$sensorId", armed).apply()
+        }
+        fun isActivationArmed(ctx: Context, sensorId: String) =
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("activate_$sensorId", false)
     }
 
     private enum class Phase { IDLE, CONNECTING, DISCOVERING, NOTIFY, AUTH, STREAMING }
@@ -86,7 +102,18 @@ class OttaiBleReader(
     private var appTime3 = ByteArray(0)
     private var appIndex = 0
     private var sessionKeyHex = ""
-    private val authKeys = materials.authKeys
+    private var materials: OttaiRegistry.DeviceMaterials = initialMaterials ?: EMPTY_MATERIALS
+    private var authKeys = materials.authKeys
+    /** True while this sensor still needs the server-mediated V3 handshake to get its keys. */
+    private var v3Bootstrap = authKeys == null && OttaiRegistry.isV3Pending(app, sensorId)
+    private var authDevHex = ""
+    private var serverHost: ByteArray? = null
+    private var serverFlag: ByteArray? = null
+
+    // Activation
+    private enum class Act { NONE, RTC, MAX_ACTIVE, RETAIN, COMMAND, CONFIRM }
+    private var act = Act.NONE
+    private var activationAttempted = false
     private val macBytes = runCatching { OttaiCrypto.hexToBytes(OttaiConstants.canonicalSensorId(sensorId)) }.getOrDefault(ByteArray(0))
 
     // Stream state
@@ -108,7 +135,7 @@ class OttaiBleReader(
 
     fun start() = handler.post {
         stopped = false
-        if (authKeys == null || materials.method.isBlank()) {
+        if ((authKeys == null || materials.method.isBlank()) && !v3Bootstrap) {
             onStatus("Sensor keys are missing. Sign in and tap Find my sensor again.")
             return@post
         }
@@ -328,6 +355,7 @@ class OttaiBleReader(
                     restart("device param short")
                     return
                 }
+                authDevHex = OttaiCrypto.bytesToHex(value)
                 deviceIndex = value[0].toInt() and 0xFF
                 deviceParamTime = value.copyOfRange(1, 4)
                 devicePubX = value.copyOfRange(4, 36)
@@ -335,6 +363,10 @@ class OttaiBleReader(
                 readChar(OttaiConstants.SERVICE_AUTH, OttaiConstants.CHAR_AUTH_SIGN)
             }
             OttaiConstants.CHAR_AUTH_SIGN -> {
+                if (v3Bootstrap && authKeys == null) {
+                    startV3Verify(OttaiCrypto.bytesToHex(value))
+                    return
+                }
                 val keys = authKeys ?: return
                 val verified = deviceIndex in keys.indices && OttaiBleAuth.verifyDeviceSign(
                     value, OttaiCrypto.bytesToHex(keys[deviceIndex]), OttaiCrypto.bytesToHex(macBytes),
@@ -348,8 +380,22 @@ class OttaiBleReader(
                 commandStatus = if (value.isNotEmpty()) value[0].toInt() and 0xFF else -1
                 Log.i(TAG, "command status=$commandStatus")
                 when {
-                    commandStatus == 3 -> startStreaming()
-                    commandStatus in 0..2 -> onStatus("This sensor hasn't been started. Start it in the Ottai app first.")
+                    commandStatus == 3 -> {
+                        if (act == Act.CONFIRM || isActivationArmed(app, sensorId)) {
+                            act = Act.NONE
+                            armActivation(app, sensorId, false)
+                            prefs.edit().putLong("activated_at_$sensorId", System.currentTimeMillis()).apply()
+                            Log.i(TAG, "activation confirmed (status 3)")
+                            onStatus("Sensor started. Readings begin after a short warm-up.")
+                        }
+                        startStreaming()
+                    }
+                    commandStatus in 0..2 && act == Act.CONFIRM -> {
+                        // The command was accepted but the sensor hasn't switched yet; check again.
+                        handler.postDelayed({ readChar(OttaiConstants.SERVICE_CGM, OttaiConstants.CHAR_COMMAND) }, 5_000L)
+                    }
+                    commandStatus in 0..2 && isActivationArmed(app, sensorId) && !activationAttempted -> startActivation()
+                    commandStatus in 0..2 -> onStatus("This sensor hasn't been started yet. Tap Start new sensor, or start it in the Ottai app.")
                     commandStatus >= 4 -> onStatus("This sensor has ended. Apply a new one and start it in the Ottai app.")
                     else -> onStatus("Sensor gave an unknown status ($commandStatus)")
                 }
@@ -385,10 +431,23 @@ class OttaiBleReader(
             if (phase == Phase.AUTH) {
                 onStatus("The sensor refused the secure handshake. Is the Ottai app still connected to it?")
                 restart("auth write failed")
+            } else if (act != Act.NONE) {
+                failActivation("sensor refused the $act write (status=$status)")
             }
             return
         }
         when {
+            phase == Phase.AUTH && uuid == OttaiConstants.CHAR_AUTH_APP_PARAM && serverFlag != null -> {
+                writeChar(OttaiConstants.SERVICE_AUTH, OttaiConstants.CHAR_AUTH_SIGN, serverFlag!!)
+            }
+            phase == Phase.AUTH && uuid == OttaiConstants.CHAR_AUTH_SIGN && serverFlag != null -> {
+                serverHost = null
+                serverFlag = null
+                Log.i(TAG, "V3 server handshake accepted by sensor; fetching keys")
+                onStatus("Handshake done, getting the sensor's keys from Ottai…")
+                fetchV3Keys()
+            }
+            act != Act.NONE && act != Act.CONFIRM -> advanceActivation()
             phase == Phase.AUTH && uuid == OttaiConstants.CHAR_AUTH_APP_PARAM -> {
                 val keys = authKeys ?: return
                 val sign = OttaiBleAuth.authSignHex(
@@ -488,6 +547,7 @@ class OttaiBleReader(
             val sampleMs = sampleTime(r, live, now)
             if (sampleMs <= 0L || sampleMs > now + 2 * 60_000L) continue
             if (OttaiConstants.isWithinWarmup(materials.activeTimeMs, sampleMs)) continue
+            if (OttaiConstants.isWithinWarmup(prefs.getLong("activated_at_$sensorId", 0L), sampleMs)) continue
             accepted += OttaiSample(sampleMs, mmol * MGDL_PER_MMOL, r.record.dataNo)
         }
         if (accepted.isNotEmpty()) {
@@ -559,6 +619,127 @@ class OttaiBleReader(
         handler.removeCallbacks(historyIdle)
         if (historyNext >= 0) handler.postDelayed(historyIdle, 2_000L)
     }
+
+    // ---- V3 server-mediated handshake (newer M8 firmware) ----
+
+    private fun startV3Verify(authFlagHex: String) {
+        if (authFlagHex.all { it == '0' }) {
+            onStatus("The sensor sent an empty challenge. It may not be ready; retrying…")
+            restart("v3 zero authFlag")
+            return
+        }
+        onStatus("Running the newer handshake with Ottai…")
+        val dev = authDevHex
+        Thread {
+            val m = runCatching { OttaiCloudClient.cgmAuthVerify(app, sensorId, dev, authFlagHex) }.getOrNull()
+            handler.post {
+                if (phase != Phase.AUTH) return@post
+                val host = m?.authHost?.let { runCatching { OttaiCrypto.hexToBytes(it) }.getOrNull() }
+                val flag = m?.authFlag?.let { runCatching { OttaiCrypto.hexToBytes(it) }.getOrNull() }
+                if (host == null || flag == null || host.isEmpty() || flag.isEmpty()) {
+                    val why = OttaiCloudClient.lastFailure?.text.orEmpty()
+                    Log.w(TAG, "cgmAuth/verify gave no material: $why")
+                    onStatus("Ottai didn't complete the handshake${if (why.isBlank()) "" else ": $why"}. Tap Share log.")
+                    stopped = true
+                    closeGatt()
+                    return@post
+                }
+                serverHost = host
+                serverFlag = flag
+                writeChar(OttaiConstants.SERVICE_AUTH, OttaiConstants.CHAR_AUTH_APP_PARAM, host)
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    private fun fetchV3Keys() {
+        val version = OttaiRegistry.loadLastValidatedDeviceVersion(app, sensorId)
+        if (version.isNullOrBlank()) {
+            onStatus("Missing sensor version; tap Find my sensor again.")
+            return
+        }
+        Thread {
+            val resp = runCatching { OttaiCloudClient.bindV3(app, sensorId, version) }.getOrNull()
+            val mats = resp?.takeIf { it.keyA.isNotBlank() }?.let { OttaiCloudClient.toMaterials(app, sensorId, it) }
+            handler.post {
+                if (mats?.authKeys == null || mats.method.isBlank()) {
+                    val f = OttaiCloudClient.lastFailure
+                    Log.w(TAG, "bindV3 gave no keys: ${f?.code} ${f?.text}")
+                    onStatus(
+                        if (f?.code.equals(OttaiCloudClient.BIZ_ALREADY_BINDING, true))
+                            "Your Ottai account still has an older sensor linked. End it in the Ottai app, then try again."
+                        else "Ottai didn't return the sensor's keys${f?.text?.let { ": $it" } ?: ""}. Tap Share log."
+                    )
+                    stopped = true
+                    closeGatt()
+                    return@post
+                }
+                OttaiRegistry.saveMaterials(app, sensorId, mats)
+                OttaiRegistry.saveV3Pending(app, sensorId, false)
+                materials = mats
+                authKeys = mats.authKeys
+                v3Bootstrap = false
+                Log.i(TAG, "V3 keys saved; reconnecting with them")
+                onStatus("Got the keys, reconnecting…")
+                restart("v3 keys ready")
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    // ---- activation (irreversible: only when the user armed it) ----
+
+    private fun startActivation() {
+        activationAttempted = true
+        Log.i(TAG, "starting activation")
+        onStatus("Starting the sensor… keep the phone next to it.")
+        act = Act.RTC
+        val secs = (System.currentTimeMillis() / 1000L).toInt()
+        if (!writeChar(OttaiConstants.SERVICE_DEVICE_INFO, OttaiConstants.CHAR_CURRENT_TIME, OttaiBleAuth.intToBytesLE(secs))) {
+            failActivation("clock characteristic missing")
+        }
+    }
+
+    private fun advanceActivation() {
+        when (act) {
+            Act.RTC -> {
+                act = Act.MAX_ACTIVE
+                val lifetime = materials.activeExpireTimeMs.takeIf { it in (10L * 86_400_000L)..(16L * 86_400_000L) }
+                    ?: DEFAULT_RATED_LIFETIME_MS
+                val payload = OttaiCrypto.encryptPayload(longLE(lifetime / 1000L), sessionKeyHex)
+                if (payload == null) return failActivation("lifetime encryption failed")
+                Log.i(TAG, "activation lifetime=${lifetime / 86_400_000L}d")
+                if (!writeChar(OttaiConstants.SERVICE_DEVICE_INFO, OttaiConstants.CHAR_MAX_ACTIVE_TIME, payload)) {
+                    advanceActivation() // some firmware has no lifetime characteristic
+                }
+            }
+            Act.MAX_ACTIVE -> {
+                act = Act.RETAIN
+                val retain = materials.retainTimeMs.takeIf { it > 0L } ?: DEFAULT_RETAIN_MS
+                if (!writeChar(OttaiConstants.SERVICE_DESTRUCTIVE, OttaiConstants.CHAR_DESTRUCTIVE, longLE(retain / 1000L) + byteArrayOf(0x04))) {
+                    failActivation("retain characteristic missing")
+                }
+            }
+            Act.RETAIN -> {
+                act = Act.COMMAND
+                val cmd = OttaiCrypto.encryptActivateCmd(byteArrayOf(OttaiConstants.ACTIVATE_CMD), sessionKeyHex)
+                    ?: return failActivation("command encryption failed")
+                if (!writeChar(OttaiConstants.SERVICE_CGM, OttaiConstants.CHAR_COMMAND, cmd)) failActivation("command characteristic missing")
+            }
+            Act.COMMAND -> {
+                act = Act.CONFIRM
+                Log.i(TAG, "activation command accepted; confirming")
+                handler.postDelayed({ readChar(OttaiConstants.SERVICE_CGM, OttaiConstants.CHAR_COMMAND) }, 3_000L)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun failActivation(reason: String) {
+        Log.e(TAG, "activation failed: $reason")
+        act = Act.NONE
+        onStatus("Couldn't start the sensor ($reason). Try again, or start it in the Ottai app.")
+    }
+
+    private fun longLE(v: Long) = ByteArray(8) { ((v ushr (it * 8)) and 0xFF).toByte() }
 
     // ---- GATT helpers ----
 
