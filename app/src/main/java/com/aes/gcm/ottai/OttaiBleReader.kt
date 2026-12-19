@@ -51,21 +51,21 @@ class OttaiBleReader(
     private val onStatus: (String) -> Unit,
 ) : BluetoothGattCallback() {
 
-    private companion object {
-        const val TAG = "OttaiReader"
-        const val MTU = 247
-        const val RECORD_INTERVAL_MS = 60_000L
-        const val MGDL_PER_MMOL = 18.0
-        const val LIVE_POLL_MS = 60_000L
-        const val WATCHDOG_MS = 4 * 60_000L
-        const val RECONNECT_DELAY_MS = 10_000L
-        const val HISTORY_CHUNK = 270
+    companion object {
+        private const val TAG = "OttaiReader"
+        private const val MTU = 247
+        private const val RECORD_INTERVAL_MS = 60_000L
+        private const val MGDL_PER_MMOL = 18.0
+        private const val LIVE_POLL_MS = 60_000L
+        private const val WATCHDOG_MS = 4 * 60_000L
+        private const val RECONNECT_DELAY_MS = 10_000L
+        private const val HISTORY_CHUNK = 270
         /** On first connect, backfill up to this many minutes of history. */
-        const val INITIAL_HISTORY_RECORDS = 12 * 60
-        const val PREFS = "ottai_reader"
-        const val DEFAULT_RATED_LIFETIME_MS = 15L * 24 * 3600 * 1000
-        const val DEFAULT_RETAIN_MS = OttaiConstants.DEFAULT_RETAIN_TIME_MS
-        val EMPTY_MATERIALS = OttaiRegistry.DeviceMaterials("", "", "", 0L, "", 0)
+        private const val INITIAL_HISTORY_RECORDS = 12 * 60
+        private const val PREFS = "ottai_reader"
+        private const val DEFAULT_RATED_LIFETIME_MS = 15L * 24 * 3600 * 1000
+        private const val DEFAULT_RETAIN_MS = OttaiConstants.DEFAULT_RETAIN_TIME_MS
+        private val EMPTY_MATERIALS = OttaiRegistry.DeviceMaterials("", "", "", 0L, "", 0)
 
         /** Arm or disarm the one-time start of a new sensor. Only the user's confirm arms it. */
         fun armActivation(ctx: Context, sensorId: String, armed: Boolean) {
