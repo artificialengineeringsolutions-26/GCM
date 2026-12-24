@@ -39,7 +39,7 @@ screen draws from.
 | A-3 | Blank trend becomes "no trend", a named trend is kept unchanged | unit test on `parse` | Add |
 | A-4 | A broadcast with the wrong action is ignored; the right one stores exactly one reading | Robolectric test of `onReceive` with a fake Intent | Add (needs Robolectric) |
 | A-5 | Backfill: 30 broadcasts with old timestamps arrive out of order; the list ends sorted with no duplicates | unit test on `ReadingRepository.merge` | Add |
-| A-6 | End to end on a phone: `adb shell am broadcast -a com.eveningoutpost.dexdrip.BgEstimate --ed …BgEstimate 123 --el …Time <ms> --es …BgSlopeName Flat -n com.aes.gcm/.source.XdripBroadcastReceiver` shows 123 → | by hand, simulated values | Hand |
+| A-6 | End to end on a phone: `adb shell am broadcast -a com.eveningoutpost.dexdrip.BgEstimate --ed …BgEstimate 123 --el …Time <ms> --es …BgSlopeName Flat -n com.aes.gcm/.source.XdripBroadcastReceiver` shows 123 → (the `--ed` double flag depends on the Android version: check `adb shell am help` on the test phone first) | by hand, simulated values | Hand |
 
 ### B. History import
 
@@ -61,7 +61,7 @@ screen draws from.
 | C-5 | A recorded session replays to the same readings every time: feed a file of made-up encrypted frames through parser → formula → filter and compare with a golden list | new `OttaiReplayTest` with a fixture built from made-up keys | Add |
 | C-6 | Sample time: live sample uses sensor time when within 5 min of the clock, else the clock; history uses stream start + record number × interval | extract `sampleTime` into a pure function first (no behaviour change, pinned by test) | Add, needs approval (touches reader) |
 | C-7 | Warm-up readings are never shown | unit test on `OttaiConstants.isWithinWarmup` edges | Add |
-| C-8 | mmol/L → mg/dL uses one factor everywhere (`MGDL_PER_MMOL`) | assert the reader's constant equals `Glucose.MGDL_PER_MMOL` | Add |
+| C-8 | mmol/L ↔ mg/dL round trip: a sensor value in mmol/L shows as the same mmol/L figure on screen. Today the reader multiplies by 18.0 (`OttaiBleReader.MGDL_PER_MMOL`) and the screen divides by 18.0182 (`Glucose.MGDL_PER_MMOL`), so the test must first record how far apart the two can be (expected: at most 0.1 mmol/L after rounding) | table test over 2.0 to 25.0 mmol/L in 0.1 steps | Add; the choice of one factor is Mohamed's |
 
 ### D. What the screen shows
 
