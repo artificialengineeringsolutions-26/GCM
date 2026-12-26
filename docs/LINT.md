@@ -12,7 +12,7 @@ table below is new: read it, then fix it or add it here with the reason.
 |---|---|---|
 | Error `WrongConstant`, twice | `OttaiBleReader.kt`, the two Bluetooth writes for Android 13 and later | Compared with `BluetoothStatusCodes.SUCCESS`, the name these calls return. Same number as before (`OttaiBleStatusTests`), so the reader behaves the same |
 | Error `CoarseFineLocation` | `AndroidManifest.xml` | False alarm. The rule is about Android 12 and later; the permission is limited to Android 11 and older. Switched off on that one line, with the reason. No permission added |
-| Warning `DataExtractionRules` | `AndroidManifest.xml` | **Real fault.** From Android 12, `allowBackup="false"` no longer stops a phone-to-phone transfer, which could copy the readings, the Ottai sign-in and the sensor keys. `data_extraction_rules.xml` keeps them on the phone |
+| Warning `DataExtractionRules` | `AndroidManifest.xml` | **Real fault.** From Android 12, `allowBackup="false"` no longer stops a phone-to-phone transfer, which could copy the readings, the Ottai sign-in and the sensor keys. `data_extraction_rules.xml` keeps them on the phone. `fullBackupContent="false"` says the same for Android 11 and older. **What the wearer notices:** after moving to a new phone, sign in again and find the sensor again; old readings stay on the old phone |
 
 ## Read and accepted (18 warnings)
 
