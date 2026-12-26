@@ -58,6 +58,7 @@ screen draws from.
 | C-2 | Record → mmol/L follows the calibration formula | `OttaiFormulaTests` (10) | Have |
 | C-3 | Impossible readings are rejected (not finite, zero or below, above the ceiling, raw current too low, temperature out of range) | `OttaiOutputFilterTests` (8) | Have |
 | C-4 | Decrypt, sign and key handshake helpers | `OttaiCryptoTests` (8), `OttaiBleAuthTests` (11), `OttaiNetSecurityTests` (18), `OttaiRegionalTransportTests` (22), `OttaiMethodDefaultsTests` (5) | Have |
+| C-4a | On Android 13 and later, the "write accepted" value the reader checks is the same number as before the lint fix | `OttaiBleStatusTests` (1) | Have (new) |
 | C-5 | A recorded session replays to the same readings every time: feed a file of made-up encrypted frames through parser → formula → filter and compare with a golden list | new `OttaiReplayTest` with a fixture built from made-up keys | Add |
 | C-6 | Sample time: live sample uses sensor time when within 5 min of the clock, else the clock; history uses stream start + record number × interval | extract `sampleTime` into a pure function first (no behaviour change, pinned by test) | Add, needs approval (touches reader) |
 | C-7 | Warm-up readings are never shown | unit test on `OttaiConstants.isWithinWarmup` edges | Add |
@@ -111,8 +112,8 @@ report for a decision, and are not changed on this branch.
 ## 4. Where the tests run
 
 - `./gradlew testDebugUnitTest`: all JVM unit tests. Runs in both workflows.
-- `.github/workflows/branch-check.yml`: tests, debug build and lint (report only) on working
-  branches. Publishes nothing.
+- `.github/workflows/branch-check.yml`: tests, debug build and lint on working branches (a lint error
+  fails it; `docs/LINT.md` lists the accepted warnings). Publishes nothing.
 - `.github/workflows/android.yml`: `main` and `feature/**`. Builds and publishes the pre-release.
 
 ## 5. Order of work

@@ -24,15 +24,13 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
-      # Lint is recorded, not enforced, until the first report has been read and a baseline agreed.
-      - name: Android lint (report only)
+      # A lint error fails this check. Warnings do not: docs/LINT.md lists the ones that were read and accepted.
+      - name: Android lint (errors fail the check)
         id: lint
-        continue-on-error: true
         run: ./gradlew --no-daemon lintDebug
-      # A report-only step shows green even when lint fails, so say the real result on the run page.
       - name: Lint result
         if: always()
-        run: echo "Lint (report only) finished with - ${{ steps.lint.outcome }}. The full report is in the branch-check-reports artifact." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Lint finished with - ${{ steps.lint.outcome }}. Accepted warnings are in docs/LINT.md. The full report is in the branch-check-reports artifact." >> "$GITHUB_STEP_SUMMARY"
       # Print every lint finding in the run log as well: the report artifact cannot be downloaded from
       # every network, and Gradle itself prints only the first error.
       - name: Lint findings (full text)
