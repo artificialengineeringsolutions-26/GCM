@@ -1,0 +1,19 @@
+package com.aes.gcm.data
+
+/** What the repository needs from the phone's storage. [ReadingDb] is the real one; the tests use one in memory. */
+internal interface ReadingStore {
+    fun since(fromMs: Long): List<Reading>
+    fun insert(readings: List<Reading>)
+    fun delete(timesMs: List<Long>)
+    fun deleteOlderThan(cutoffMs: Long)
+
+    /** The newest stored time that is not later than [limitMs]. */
+    fun newestUpTo(limitMs: Long): Long?
+
+    /** Moves readings later than [limitMs] out of the readings, into a list that is kept but never shown. */
+    fun setAsideLaterThan(limitMs: Long)
+    fun setAsideTimes(): List<Long>
+
+    /** Moves readings that were set aside and are not later than [limitMs] back. A reading already there wins. */
+    fun putBack(limitMs: Long)
+}

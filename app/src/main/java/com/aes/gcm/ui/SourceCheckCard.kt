@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,12 +24,18 @@ import com.aes.gcm.source.SourceCheck
 
 /** The switch and the list of allowed apps. [nowMs] ticks, so refused readings show up while the screen is open. */
 @Composable
-internal fun SourceCheckCard(nowMs: Long) {
-    val context = LocalContext.current
-    val settings = remember { SourceCheck.Settings(context) }
-    var changes by remember { mutableIntStateOf(0) }
-    val state = remember(nowMs, changes) { State(settings.checkOn, settings.allowed.sorted(), settings.refused, settings.refusedApp) }
+internal fun SourceCheckCard(nowMs: Long, settings: SourceCheck.Settings, state: SourceCheck.State, onChosen: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
+    var changes by remember { mutableIntStateOf(0) }
+    val seen = remember(nowMs, changes, state) { Seen(settings.allowed.sorted(), settings.refused, settings.refusedApp) }
+    val closed = state != SourceCheck.State.OFF
+
+    fun choose(on: Boolean) {
+        settings.choose(on)
+        confirm = false
+        changes++
+        onChosen()
+    }
 
     WhiteCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -39,32 +44,37 @@ internal fun SourceCheckCard(nowMs: Long) {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
-            Switch(checked = state.on, onCheckedChange = { on ->
-                if (on) confirm = true else { settings.checkOn = false; confirm = false; changes++ }
-            })
+            Switch(checked = closed, onCheckedChange = { on -> if (on) confirm = true else choose(false) })
         }
-        if (confirm && !state.on) {
+        if (state == SourceCheck.State.UNREADABLE) {
+            Note("Your earlier choice could not be read, so this is on until you choose again.")
+            Row {
+                TextButton(onClick = { choose(true) }) { Text("Keep it on") }
+                TextButton(onClick = { choose(false) }) { Text("Turn it off") }
+            }
+        }
+        if (confirm && !closed) {
             Note(
                 "Turn on? If you read through JugglucoNG or xDrip+, new readings can stop: Android 14 or later is " +
                     "needed, and the other app must let Android share its name. Import history stops too. " +
                     "Direct reading from the sensor is not affected.",
             )
             Row {
-                TextButton(onClick = { settings.checkOn = true; confirm = false; changes++ }) { Text("Turn on") }
+                TextButton(onClick = { choose(true) }) { Text("Turn on") }
                 TextButton(onClick = { confirm = false }) { Text("Cancel") }
             }
-        } else if (!state.on) {
+        } else if (!closed) {
             Note("Off: any app on this phone can send a reading to GCM Reader.")
         } else {
-            Note(if (state.allowed.isEmpty()) "On. No app is allowed, so only the directly connected sensor is read." else "On. Allowed apps:")
-            state.allowed.forEach { app ->
+            Note(if (seen.allowed.isEmpty()) "On. No app is allowed, so only the directly connected sensor is read." else "On. Allowed apps:")
+            seen.allowed.forEach { app ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(app, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     TextButton(onClick = { settings.remove(app); changes++ }) { Text("Remove") }
                 }
             }
-            if (state.refused > 0) Note("${state.refused} readings from other apps were refused.")
-            state.refusedApp?.let { app ->
+            if (seen.refused > 0) Note("${seen.refused} readings from other apps were refused.")
+            seen.refusedApp?.let { app ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "$app wants to send readings. Allow it only if you installed it to read your sensor.",
@@ -77,7 +87,7 @@ internal fun SourceCheckCard(nowMs: Long) {
     }
 }
 
-private data class State(val on: Boolean, val allowed: List<String>, val refused: Int, val refusedApp: String?)
+private data class Seen(val allowed: List<String>, val refused: Int, val refusedApp: String?)
 
 @Composable
 private fun Note(text: String) =

@@ -11,11 +11,10 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import com.aes.gcm.R
-import com.aes.gcm.data.Glucose
-import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.ottai.OttaiBleReader
 import com.aes.gcm.ottai.OttaiRegistry
+import com.aes.gcm.source.DirectSensor
 import com.aes.gcm.ui.MainActivity
 import com.aes.gcm.util.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,9 +90,8 @@ class SensorService : Service() {
         reader = OttaiBleReader(
             this, id, address, materials,
             onSamples = { samples ->
-                ReadingRepository.addAll(samples.map { Reading(it.timeMs, it.mgdl, null, "ottai-ble") })
-                samples.maxByOrNull { it.timeMs }?.let {
-                    lastText = "${Glucose.format(it.mgdl, Glucose.Unit.MGDL)} mg/dL"
+                DirectSensor.store(samples, System.currentTimeMillis())?.let {
+                    lastText = it
                     updateNotification(lastText)
                 }
             },

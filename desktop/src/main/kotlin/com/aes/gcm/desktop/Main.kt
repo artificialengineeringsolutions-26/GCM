@@ -40,7 +40,7 @@ import com.aes.gcm.ui.GcmTheme
 import com.aes.gcm.ui.Header
 import com.aes.gcm.ui.TirCard
 import com.aes.gcm.ui.WhiteCard
-import com.aes.gcm.ui.ageText
+import com.aes.gcm.ui.shown
 import java.util.prefs.Preferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,10 +78,11 @@ fun DesktopHome() {
             status = "Updating…"
             val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch(serverUrl, count = 1500) }
             result.fold(
-                onSuccess = { list ->
+                onSuccess = { got ->
                     val cutoff = System.currentTimeMillis() - 3 * 86_400_000L
-                    readings = list.filter { it.timeMs >= cutoff }
-                    status = null
+                    readings = got.readings.filter { it.timeMs >= cutoff }
+                    status = if (got.aheadTimes.isEmpty()) null else
+                        "${got.aheadTimes.size} readings left out: their time is later than this computer's clock."
                 },
                 onFailure = { status = "Can't reach the server. Is the phone on the same Wi-Fi and the web server on?" },
             )
@@ -96,8 +97,7 @@ fun DesktopHome() {
         }
     }
 
-    val latest = readings.lastOrNull()
-    val isStale = latest == null || now - latest.timeMs > Glucose.STALE_MS
+    val top = shown(readings, now, unit)
 
     Column(
         Modifier
@@ -106,10 +106,11 @@ fun DesktopHome() {
             .verticalScroll(rememberScrollState()),
     ) {
         Header(
-            value = latest?.takeUnless { isStale }?.let { Glucose.format(it.mgdl, unit) },
-            arrow = latest?.takeUnless { isStale }?.let { Glucose.arrow(it.trend) }.orEmpty(),
+            value = top.value,
+            arrow = top.arrow,
             unit = unit,
-            ageText = latest?.let { ageText(now - it.timeMs) },
+            ageText = top.age,
+            source = top.source,
             onToggleUnit = {
                 unit = if (unit == Glucose.Unit.MGDL) Glucose.Unit.MMOL else Glucose.Unit.MGDL
                 prefs.put("unit", if (unit == Glucose.Unit.MMOL) "mmol" else "mgdl")

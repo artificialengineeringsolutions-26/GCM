@@ -49,7 +49,7 @@ object Glucose {
         return RangeStats(readings.size, low, inRange, high)
     }
 
-    /** Readings since local midnight, for "Today's TIR". */
+    /** Readings from local midnight until now, for "Today's TIR". */
     fun today(readings: List<Reading>, nowMs: Long): List<Reading> {
         val cal = Calendar.getInstance().apply {
             timeInMillis = nowMs
@@ -58,6 +58,6 @@ object Glucose {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        return readings.filter { it.timeMs >= cal.timeInMillis }
+        return readings.filter { it.timeMs in cal.timeInMillis..nowMs }
     }
 }

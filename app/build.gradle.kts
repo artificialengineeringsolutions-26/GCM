@@ -33,6 +33,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // Android classes do nothing in unit tests instead of throwing, so the real broadcast receiver can be run there.
+    testOptions.unitTests.isReturnDefaultValues = true
     // Code shared with the Windows app (readings, range maths, chart and cards).
     sourceSets["main"].java.srcDir("../shared/src")
 }

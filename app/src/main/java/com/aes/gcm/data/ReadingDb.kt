@@ -7,7 +7,17 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /** Small SQLite store for readings. Time is the primary key, so re-imports don't duplicate. */
 internal class ReadingDb(context: Context) :
-    SQLiteOpenHelper(context, "readings.db", null, 1) {
+    SQLiteOpenHelper(context, "readings.db", null, 1), ReadingStore {
+
+    // Added without a new version number, so that an older build can still open the file.
+    override fun onOpen(db: SQLiteDatabase) {
+        if (!db.isReadOnly) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS set_aside (" +
+                    "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '')"
+            )
+        }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -21,7 +31,7 @@ internal class ReadingDb(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun insert(readings: List<Reading>) {
+    override fun insert(readings: List<Reading>) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -40,7 +50,7 @@ internal class ReadingDb(context: Context) :
         }
     }
 
-    fun since(fromMs: Long): List<Reading> {
+    override fun since(fromMs: Long): List<Reading> {
         val out = ArrayList<Reading>()
         readableDatabase.query(
             "readings", arrayOf("time_ms", "mgdl", "trend", "source"),
@@ -58,7 +68,41 @@ internal class ReadingDb(context: Context) :
         return out
     }
 
-    fun deleteOlderThan(cutoffMs: Long) {
+    override fun deleteOlderThan(cutoffMs: Long) {
         writableDatabase.delete("readings", "time_ms < ?", arrayOf(cutoffMs.toString()))
+    }
+
+    override fun delete(timesMs: List<Long>) {
+        for (t in timesMs) writableDatabase.delete("readings", "time_ms = ?", arrayOf(t.toString()))
+    }
+
+    override fun newestUpTo(limitMs: Long): Long? =
+        readableDatabase.rawQuery("SELECT MAX(time_ms) FROM readings WHERE time_ms <= ?", arrayOf(limitMs.toString()))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+
+    override fun setAsideLaterThan(limitMs: Long) = move("readings", "set_aside", "time_ms > ?", limitMs)
+
+    override fun putBack(limitMs: Long) = move("set_aside", "readings", "time_ms <= ?", limitMs)
+
+    override fun setAsideTimes(): List<Long> {
+        val out = ArrayList<Long>()
+        writableDatabase.query("set_aside", arrayOf("time_ms"), null, null, null, null, "time_ms").use {
+            while (it.moveToNext()) out += it.getLong(0)
+        }
+        return out
+    }
+
+    /** Copies and deletes in one step, so a reading is never lost between the two tables. */
+    private fun move(from: String, to: String, where: String, limitMs: Long) {
+        val db = writableDatabase
+        val arg = arrayOf<Any>(limitMs)
+        db.beginTransaction()
+        try {
+            db.execSQL("INSERT OR IGNORE INTO $to (time_ms, mgdl, trend, source) SELECT time_ms, mgdl, trend, source FROM $from WHERE $where", arg)
+            db.execSQL("DELETE FROM $from WHERE $where", arg)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 }

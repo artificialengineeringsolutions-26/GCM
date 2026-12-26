@@ -24,6 +24,9 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
+      # The Windows app shares its screens and the import with the phone app. This only compiles it.
+      - name: Compile the Windows app
+        run: ./gradlew --no-daemon :desktop:compileKotlin
       # A lint error fails this check. Warnings do not: docs/LINT.md lists the ones that were read and accepted.
       - name: Android lint (errors fail the check)
         id: lint

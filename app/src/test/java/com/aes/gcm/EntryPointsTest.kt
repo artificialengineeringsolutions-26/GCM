@@ -1,0 +1,189 @@
+package com.aes.gcm
+
+import com.aes.gcm.data.Glucose
+import com.aes.gcm.data.Reading
+import com.aes.gcm.data.ReadingRepository
+import com.aes.gcm.data.ReadingSource
+import com.aes.gcm.data.ReadingTime
+import com.aes.gcm.ottai.OttaiSample
+import com.aes.gcm.source.DirectSensor
+import com.aes.gcm.source.HistoryImport
+import com.aes.gcm.source.JugglucoHistory
+import com.aes.gcm.source.SourceCheck
+import com.aes.gcm.source.XdripBroadcastReceiver
+import com.aes.gcm.ui.notices
+import com.aes.gcm.ui.shown
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Follows made-up readings through the real ways in (the broadcast receiver, the history import, the direct
+ * sensor, the stored readings at start) to what the top of the screen says.
+ */
+class EntryPointsTest {
+    private val min = 60_000L
+    private val year = 365 * 24 * 60 * min
+    private var now = System.currentTimeMillis()
+    private var elapsed = 1_000_000L
+    private lateinit var store: MemoryStore
+    private val phone = FakePhone()
+    private val settings = SourceCheck.Settings(phone)
+
+    @Before
+    fun fresh() = start()
+
+    private fun start(vararg stored: Reading) = start(MemoryStore(stored.toList()))
+    private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }) }
+    private fun pass(ms: Long) { now += ms; elapsed += ms }
+    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL)
+    private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
+    private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender).onReceive(phone, FakeBroadcast(mgdl, time))
+    private fun json(vararg r: Pair<Double, Long>) = r.joinToString(",", "[", "]") { """{"date":${it.second},"sgv":${it.first},"type":"sgv"}""" }
+    private fun importer(vararg r: Pair<Double, Long>) = HistoryImport({ settings.state == SourceCheck.State.OFF }) { Result.success(JugglucoHistory.read(json(*r), now)) }
+
+    /** Real readings of 50, 49 and 48 over three hours. The made-up 100, a year ahead, must never be on screen. */
+    private fun realOnesStayOnScreen(refused: Int, setAside: Int) {
+        for (v in listOf(50.0, 49.0, 48.0)) {
+            sensor(v)
+            assertEquals(v.toInt().toString(), screen().value)
+            assertEquals("just now", screen().age)
+            assertEquals("From the sensor", screen().source)
+            pass(60 * min)
+            assertNull("an hour later it must be stale", screen().value)
+        }
+        assertEquals(refused, ReadingRepository.ahead.value.refused)
+        assertEquals(setAside, ReadingRepository.ahead.value.setAside)
+        assertFalse(store.rows.values.any { it.mgdl == 100.0 })
+        assertTrue(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).single().contains("later than this phone's clock"))
+    }
+
+    // ---------- 100 over 50, 49, 48, at each way in ----------
+
+    @Test fun futureReading_byImportWhenTheAppOpens() { importer(100.0 to now + year).whenTheAppOpens(); realOnesStayOnScreen(1, 0) }
+
+    @Test fun futureReading_byTheImportButton() {
+        val said = importer(100.0 to now + year, 90.0 to now - 5 * min).byTheButton()
+        assertEquals("Imported 1 readings. 1 not accepted: their time is later than this phone's clock.", said)
+        assertEquals("90", screen().value)
+        pass(5 * min); realOnesStayOnScreen(1, 0)
+    }
+
+    @Test fun futureReading_byBroadcast() {
+        broadcast(100.0, now + year)
+        assertNull("nothing else in the message is used", phone.prefs[XdripBroadcastReceiver.SOURCE_PREFS])
+        realOnesStayOnScreen(1, 0)
+    }
+
+    @Test fun futureReading_storedByAnOlderBuild() { start(Reading(now + year, 100.0, null, ReadingSource.IMPORTED)); realOnesStayOnScreen(0, 1) }
+
+    @Test fun futureReading_straightIntoTheRepository() { ReadingRepository.add(Reading(now + year, 100.0)); realOnesStayOnScreen(1, 0) }
+
+    // ---------- the tolerance ----------
+
+    @Test fun tolerance_isFiveMinutes_andAReadingWaitsForItsTime() {
+        assertEquals(5 * min, ReadingTime.TOLERANCE_MS)
+        assertFalse(ReadingTime.isAhead(now + 5 * min, now)); assertTrue(ReadingTime.isAhead(now + 5 * min + 1, now))
+        sensor(50.0)
+        importer(100.0 to now + 4 * min).whenTheAppOpens()
+        assertEquals("50", screen().value)
+        pass(3 * min); sensor(49.0); assertEquals("49", screen().value)
+        pass(min); sensor(48.0)
+        assertEquals("the sensor wins over another source at the same time", "48", screen().value)
+        assertFalse(store.rows.values.any { it.mgdl == 100.0 })
+    }
+
+    @Test fun sensorSampleALittleAhead_showsAtOnce_withItsValueUntouched() {
+        assertTrue(sensor(123.4, now + 90_000)!!.startsWith("123 mg/dL at "))
+        assertEquals("123", screen().value); assertEquals(123.4, store.rows.values.single().mgdl, 0.0)
+    }
+
+    // ---------- a wrong clock, in either direction ----------
+
+    @Test fun clockAhead_showsNoOldReadingAsCurrent_andDeletesNothing() {
+        start(Reading(now - 60 * min, 80.0, null, ReadingSource.SENSOR), Reading(now, 90.0, null, ReadingSource.SENSOR))
+        now += year; ReadingRepository.checkClock()
+        assertNull(screen().value)
+        now -= year; ReadingRepository.checkClock()
+        assertEquals("90", screen().value); assertEquals(2, store.rows.size)
+    }
+
+    @Test fun clockBehind_setsAside_tells_andTheUserCanPutBack() {
+        start(Reading(now, 90.0, null, ReadingSource.SENSOR))
+        now -= 60 * min; ReadingRepository.checkClock()
+        assertNull(screen().value); assertEquals(ReadingRepository.Ahead(0, 1, 0), ReadingRepository.ahead.value)
+        now += 60 * min; ReadingRepository.checkClock()
+        assertEquals("not put back by itself", ReadingRepository.Ahead(0, 1, 1), ReadingRepository.ahead.value)
+        ReadingRepository.putBack()
+        assertEquals("90", screen().value); assertEquals(ReadingRepository.Ahead(), ReadingRepository.ahead.value)
+    }
+
+    @Test fun putBack_leavesAReadingThatIsStillAhead() {
+        start(Reading(now + year, 100.0)); ReadingRepository.putBack()
+        assertNull(screen().value); assertEquals(1, ReadingRepository.ahead.value.setAside)
+    }
+
+    @Test fun ageOfALaterReading_isNeverJustNow() {
+        assertNull(shown(listOf(Reading(now + 1, 100.0)), now, Glucose.Unit.MGDL).value)
+        assertTrue(ReadingTime.isStale(Reading(now + 1, 100.0), now)); assertTrue(ReadingTime.isStale(null, now))
+        assertFalse(ReadingTime.isStale(Reading(now, 100.0), now)); assertTrue(ReadingTime.isStale(Reading(now - 15 * min - 1, 100.0), now))
+        assertEquals(0, Glucose.today(listOf(Reading(now + 1, 100.0)), now).size)
+    }
+
+    // ---------- the switch, at the real ways in ----------
+
+    @Test fun off_broadcastGetsIn_andIsLabelled() {
+        broadcast(110.0, now)
+        assertEquals("110", screen().value); assertEquals("From another app", screen().source)
+        assertEquals("Readings from other apps on this phone are being accepted.", notices(settings.state, ReadingRepository.ahead.value).single())
+    }
+
+    @Test fun off_importGetsIn_andIsLabelled() {
+        importer(110.0 to now).whenTheAppOpens()
+        assertEquals("110", screen().value); assertEquals("Imported", screen().source)
+    }
+
+    @Test fun on_nothingGetsInUnlessAllowed_andNothingElseIsStored() {
+        settings.choose(true)
+        broadcast(110.0, now); broadcast(110.0, now, "org.example.other")
+        assertNull(screen().value); assertNull(phone.prefs[XdripBroadcastReceiver.SOURCE_PREFS])
+        assertEquals(2, settings.refused); assertEquals("org.example.other", settings.refusedApp)
+        settings.allow("org.example.other"); broadcast(111.0, now, "org.example.other")
+        assertEquals("111", screen().value)
+    }
+
+    @Test fun on_importDoesNotRun_byItselfOrByTheButton() {
+        settings.choose(true); var asked = 0
+        val i = HistoryImport({ settings.state == SourceCheck.State.OFF }) { asked++; Result.success(JugglucoHistory.Import(listOf(Reading(now, 110.0)), emptyList())) }
+        i.whenTheAppOpens(); assertTrue(i.byTheButton().startsWith("Not imported"))
+        assertEquals(0, asked); assertNull(screen().value)
+    }
+
+    @Test fun turnedOnWhileAnImportRuns_storesNothing() {
+        val i = HistoryImport({ settings.state == SourceCheck.State.OFF }) { settings.choose(true); Result.success(JugglucoHistory.Import(listOf(Reading(now, 110.0)), emptyList())) }
+        i.whenTheAppOpens(); assertNull(screen().value)
+        settings.choose(false); assertTrue(i.byTheButton().startsWith("Not imported")); assertNull(screen().value)
+    }
+
+    @Test fun lostOrDamagedSetting_isClosed_andSaysSo() {
+        val prefs = phone.getSharedPreferences("source_check", 0) as MemoryPrefs; val copy = phone.filesDir.resolve("source_check.txt")
+        for (choice in listOf(true, false)) for (damage in listOf<() -> Unit>({ prefs.map.clear() }, { copy.delete() }, { prefs.map["state"] = 7 }, { copy.writeText("\u0000\u0000") })) {
+            settings.choose(choice); damage()
+            assertEquals(SourceCheck.State.UNREADABLE, settings.state)
+            broadcast(110.0, now); importer(110.0 to now).whenTheAppOpens()
+            assertNull(screen().value)
+            assertTrue(notices(settings.state, ReadingRepository.ahead.value).first().contains("could not be read"))
+        }
+        settings.choose(false); assertEquals(SourceCheck.State.OFF, settings.state)
+        sensor(50.0); assertEquals("50", screen().value)
+    }
+
+    @Test fun sensor_isNeverRefusedByTheSwitch() { settings.choose(true); sensor(50.0); assertEquals("50", screen().value) }
+
+    @Test fun wrongAction_isIgnored() {
+        ReceiverFrom(null).onReceive(phone, FakeBroadcast(110.0, now, "org.example.OTHER")); assertNull(screen().value)
+    }
+}

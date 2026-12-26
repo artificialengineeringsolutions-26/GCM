@@ -1,0 +1,79 @@
+package com.aes.gcm
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
+import com.aes.gcm.data.Reading
+import com.aes.gcm.data.ReadingStore
+import com.aes.gcm.source.XdripBroadcastReceiver
+import java.io.File
+import java.nio.file.Files
+
+/** Stand-ins for the parts of Android the tests need. Values, times and app names are made up. */
+internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
+    val rows = stored.associateBy { it.timeMs }.toSortedMap()
+    val aside = sortedMapOf<Long, Reading>()
+    override fun since(fromMs: Long) = rows.values.filter { it.timeMs >= fromMs }
+    override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }
+    override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
+    override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
+    override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
+    override fun setAsideLaterThan(limitMs: Long) { rows.values.filter { it.timeMs > limitMs }.forEach { aside.putIfAbsent(it.timeMs, it); rows.remove(it.timeMs) } }
+    override fun setAsideTimes() = aside.keys.toList()
+    override fun putBack(limitMs: Long) { aside.values.filter { it.timeMs <= limitMs }.forEach { rows.putIfAbsent(it.timeMs, it); aside.remove(it.timeMs) } }
+}
+
+internal class MemoryPrefs : SharedPreferences {
+    val map = HashMap<String, Any?>()
+    override fun getAll() = map
+    override fun getString(key: String, defValue: String?) = map[key] as String? ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String, defValues: Set<String>?) = map[key] as Set<String>? ?: defValues
+    override fun getInt(key: String, defValue: Int) = map[key] as Int? ?: defValue
+    override fun getLong(key: String, defValue: Long) = map[key] as Long? ?: defValue
+    override fun getFloat(key: String, defValue: Float) = map[key] as Float? ?: defValue
+    override fun getBoolean(key: String, defValue: Boolean) = map[key] as Boolean? ?: defValue
+    override fun contains(key: String) = key in map
+    override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+        private val todo = ArrayList<() -> Unit>()
+        private fun later(f: () -> Unit) = apply { todo += f }
+        override fun putString(key: String, value: String?) = later { map[key] = value }
+        override fun putStringSet(key: String, values: Set<String>?) = later { map[key] = values }
+        override fun putInt(key: String, value: Int) = later { map[key] = value }
+        override fun putLong(key: String, value: Long) = later { map[key] = value }
+        override fun putFloat(key: String, value: Float) = later { map[key] = value }
+        override fun putBoolean(key: String, value: Boolean) = later { map[key] = value }
+        override fun remove(key: String) = later { map.remove(key) }
+        override fun clear() = later { map.clear() }
+        override fun commit(): Boolean { todo.forEach { it() }; return true }
+        override fun apply() { commit() }
+    }
+}
+
+/** A phone whose settings and files live in memory and in a temporary folder. */
+internal class FakePhone : ContextWrapper(null) {
+    val prefs = HashMap<String, MemoryPrefs>()
+    private val dir: File = Files.createTempDirectory("gcm-test").toFile().apply { deleteOnExit() }
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs.getOrPut(name) { MemoryPrefs() }
+    override fun getFilesDir(): File = dir
+    override fun getApplicationContext(): Context = this
+}
+
+internal class FakeBroadcast(private val mgdl: Double, private val time: Long, private val action: String = XdripBroadcastReceiver.ACTION) : Intent() {
+    override fun getAction() = action
+    override fun getDoubleExtra(name: String?, defaultValue: Double) = if (name == XdripBroadcastReceiver.EXTRA_BG_ESTIMATE) mgdl else defaultValue
+    override fun getLongExtra(name: String?, defaultValue: Long) = if (name == XdripBroadcastReceiver.EXTRA_TIMESTAMP) time else defaultValue
+    override fun getStringExtra(name: String?) = when (name) {
+        XdripBroadcastReceiver.EXTRA_BG_SLOPE_NAME -> "Flat"
+        XdripBroadcastReceiver.EXTRA_SOURCE_INFO -> "Made-up sensor"
+        else -> null
+    }
+}
+
+/** The real receiver. Only the name that Android would give is made up. */
+internal class ReceiverFrom(private val sender: String?) : XdripBroadcastReceiver() {
+    override fun senderNamedByAndroid() = sender
+}

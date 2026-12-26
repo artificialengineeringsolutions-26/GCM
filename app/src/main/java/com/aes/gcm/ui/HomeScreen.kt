@@ -46,7 +46,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.ReadingRepository
-import com.aes.gcm.source.JugglucoHistory
+import com.aes.gcm.data.ReadingSource
+import com.aes.gcm.data.ReadingTime
+import com.aes.gcm.source.HistoryImport
 import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
 import kotlinx.coroutines.Dispatchers
@@ -66,48 +68,34 @@ fun HomeScreen() {
     var historyStatus by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    val sourceSettings = remember { SourceCheck.Settings(context) }
+    var sourceState by remember { mutableStateOf(sourceSettings.state) }
+
     // Tick every 30 s so "x min ago" and the chart's right edge stay current.
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
+            sourceState = sourceSettings.state
+            ReadingRepository.checkClock()
             delay(30_000)
         }
     }
 
+    val ahead by ReadingRepository.ahead.collectAsStateWithLifecycle()
+    val historyImport = remember { HistoryImport({ sourceSettings.state == SourceCheck.State.OFF }) }
+
     fun importHistory() {
-        if (!SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) {
-            historyStatus = "Not imported: \"Only take readings from apps I allow\" is on, and Android can't say which app answers."
-            return
-        }
         historyStatus = "Importing…"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch() }
-            historyStatus = result.fold(
-                onSuccess = { list ->
-                    // Ask again: the switch may have been turned on while the import was running.
-                    if (SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) {
-                        ReadingRepository.addAll(list)
-                        "Imported ${list.size} readings."
-                    } else {
-                        "Not imported: the switch was turned on."
-                    }
-                },
-                onFailure = { "Couldn't reach the web server on this phone. Turn it on in JugglucoNG or xDrip+." },
-            )
-        }
+        scope.launch { historyStatus = withContext(Dispatchers.IO) { historyImport.byTheButton() } }
     }
 
-    // Quietly try to fill history once when the screen opens; it's fine if the server is off.
-    LaunchedEffect(Unit) {
-        if (!SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) return@LaunchedEffect
-        val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch(count = 300) }
-        result.getOrNull()?.let {
-            if (SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) ReadingRepository.addAll(it)
-        }
-    }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { historyImport.whenTheAppOpens() } }
 
-    val latest = readings.lastOrNull()
-    val isStale = latest == null || now - latest.timeMs > Glucose.STALE_MS
+    // A new reading is at most as late as now, so look at the clock again when the list changes.
+    LaunchedEffect(readings) { now = System.currentTimeMillis() }
+
+    val latest = ReadingTime.current(readings, now)
+    val top = shown(readings, now, unit)
     val todayStats = Glucose.stats(Glucose.today(readings, now))
 
     Column(
@@ -117,10 +105,11 @@ fun HomeScreen() {
             .verticalScroll(rememberScrollState()),
     ) {
         Header(
-            value = latest?.takeUnless { isStale }?.let { Glucose.format(it.mgdl, unit) },
-            arrow = latest?.takeUnless { isStale }?.let { Glucose.arrow(it.trend) }.orEmpty(),
+            value = top.value,
+            arrow = top.arrow,
             unit = unit,
-            ageText = latest?.let { ageText(now - it.timeMs) },
+            ageText = top.age,
+            source = top.source,
             onToggleUnit = {
                 unit = if (unit == Glucose.Unit.MGDL) Glucose.Unit.MMOL else Glucose.Unit.MGDL
                 prefs.edit().putString("unit", if (unit == Glucose.Unit.MMOL) "mmol" else "mgdl").apply()
@@ -129,6 +118,7 @@ fun HomeScreen() {
 
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
+            NoticesCard(sourceState, ahead, onPutBack = ReadingRepository::putBack)
             TirCard(todayStats)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
@@ -140,12 +130,12 @@ fun HomeScreen() {
                 sourceInfo = remember(latest) { sourcePrefs.getString(XdripBroadcastReceiver.KEY_SOURCE_INFO, null) },
                 sensorStartedMs = remember(latest) { sourcePrefs.getLong(XdripBroadcastReceiver.KEY_SENSOR_STARTED, 0L) },
                 nowMs = now,
-                hasData = latest != null,
+                source = latest?.source,
                 historyStatus = historyStatus,
                 onImport = ::importHistory,
             )
             Spacer(Modifier.height(14.dp))
-            SourceCheckCard(now)
+            SourceCheckCard(now, sourceSettings, sourceState) { sourceState = sourceSettings.state }
             Text(
                 "Not a medical device. Check with a finger-prick meter or the official Ottai app before treatment decisions.",
                 color = GcmColors.TextMuted,
@@ -162,16 +152,21 @@ private fun SetupCard(
     sourceInfo: String?,
     sensorStartedMs: Long,
     nowMs: Long,
-    hasData: Boolean,
+    source: String?,
     historyStatus: String?,
     onImport: () -> Unit,
 ) {
     WhiteCard {
-        Text(if (hasData) "Reading source" else "Or read through JugglucoNG / xDrip+", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-        if (hasData) {
+        Text(if (source != null) "Reading source" else "Or read through JugglucoNG / xDrip+", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        if (source == ReadingSource.SENSOR || source == ReadingSource.IMPORTED) {
+            Text(
+                if (source == ReadingSource.SENSOR) "The sensor connected to this phone" else "Imported from an app on this phone",
+                color = GcmColors.TextMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        } else if (source != null) {
             val day = if (sensorStartedMs > 0L && sensorStartedMs < nowMs) (nowMs - sensorStartedMs) / 86_400_000L + 1 else null
             Text(
-                listOfNotNull(sourceInfo ?: "xDrip-format broadcast", day?.let { "sensor day $it" }).joinToString(" · "),
+                listOfNotNull("Another app", sourceInfo?.let { "it calls itself \"${it.take(60)}\"" }, day?.let { "sensor day $it" }).joinToString(" · "),
                 color = GcmColors.TextMuted,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp),

@@ -77,7 +77,7 @@ fun ChartCard(readings: List<Reading>, now: Long, unit: Glucose.Unit) {
         }
         Text("Current glucose", fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Text(
-            if (latest == null) "● No data" else "● ${readings.count { it.timeMs >= now - spanHours * 3_600_000L }} readings in view",
+            if (latest == null) "● No data" else "● ${readings.count { it.timeMs in (now - spanHours * 3_600_000L)..now }} readings in view",
             color = GcmColors.TextMuted,
             fontSize = 14.sp,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -92,6 +92,7 @@ fun Header(
     arrow: String,
     unit: Glucose.Unit,
     ageText: String?,
+    source: String?,
     onToggleUnit: () -> Unit,
 ) {
     Column(
@@ -127,6 +128,9 @@ fun Header(
             }
         }
         Text(unit.label, color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp)
+        if (source != null) {
+            Text(source, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+        }
         Text(
             when {
                 ageText == null -> "Waiting for the first reading"
@@ -192,6 +196,7 @@ fun WhiteCard(content: @Composable () -> Unit) {
 fun ageText(ageMs: Long): String {
     val min = ageMs / 60_000
     return when {
+        ageMs < 0 -> "at a time later than this clock"
         min < 1 -> "just now"
         min < 60 -> "$min min ago"
         min < 24 * 60 -> "${min / 60} h ago"

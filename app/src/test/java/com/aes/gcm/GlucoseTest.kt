@@ -30,7 +30,7 @@ class GlucoseTest {
 
     @Test fun merge_dropsNearDuplicatesAndSorts() {
         val cur = listOf(Reading(100_000, 100.0))
-        val merged = ReadingRepository.merge(cur, listOf(Reading(110_000, 101.0), Reading(40_000, 90.0)), 0)
+        val merged = ReadingRepository.merge(cur, listOf(Reading(110_000, 101.0), Reading(40_000, 90.0)), 0, 200_000)
         assertEquals(listOf(40_000L, 100_000L), merged.map { it.timeMs })
     }
 
