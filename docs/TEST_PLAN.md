@@ -35,7 +35,7 @@ screen draws from.
 | ID | What is proved | How | Status |
 |---|---|---|---|
 | A-1 | A value outside 10 to 700 mg/dL, or NaN, is dropped | `GlucoseTest.broadcast_rejectsNonsense` | Have |
-| A-2 | Missing timestamp uses the phone clock; a timestamp more than 5 min ahead is dropped | extend A-1 with `parse(120.0, now+5min+1, …)` and the exact 5-minute edge | Add |
+| A-2 | Missing timestamp uses the phone clock; a timestamp more than 5 min ahead is dropped | `EntryPointsTest`, through the real receiver | Have (new) |
 | A-3 | Blank trend becomes "no trend", a named trend is kept unchanged | unit test on `parse` | Add |
 | A-4 | A broadcast with the wrong action is ignored; the right one stores exactly one reading | Robolectric test of `onReceive` with a fake Intent | Add (needs Robolectric) |
 | A-5 | Backfill: 30 broadcasts with old timestamps arrive out of order; the list ends sorted with no duplicates | unit test on `ReadingRepository.merge` | Add |
@@ -48,6 +48,9 @@ screen draws from.
 | B-1 | Nightscout entries parse; non-sgv rows, "NONE" trends and out-of-range values are dropped; result is oldest first | `GlucoseTest.history_parsesNightscoutAndXdripEntries` | Have |
 | B-2 | The address keeps a token and gains `http://` when missing | `GlucoseTest.buildUrl_keepsTokenAndAddsScheme` | Have |
 | B-3 | Server down, HTTP 500, empty array, malformed JSON: no crash, a plain message, nothing stored | unit test with a local `com.sun.net.httpserver.HttpServer` on a free port | Add |
+| B-5 | A reading dated later than the clock never shows and never hides a real one, at every way in and when already stored (a made-up 100 over real 50, 49, 48) | `EntryPointsTest.futureReading_*` | Have (new) |
+| B-6 | The clock is wrong, ahead or behind: nothing old shows as current, nothing is deleted, the user is told | `EntryPointsTest.clock*` | Have (new) |
+| B-7 | The source switch at the real receiver and import, also when its setting is lost or damaged | `EntryPointsTest`, `SourceCheckTest` | Have (new) |
 | B-4 | The same reading arriving by broadcast and by history is stored once | `GlucoseTest.merge_dropsNearDuplicatesAndSorts` (30 s window) | Have |
 
 ### C. Direct Ottai M8

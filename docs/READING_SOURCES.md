@@ -1,32 +1,51 @@
-# Who can put a reading into GCM Reader
+# Where readings come from, and which ones are shown
 
 GCM Reader is a personal glucose viewer and **not a medical device**.
 
-| Way in | Who can use it today | With "Only take readings from apps I allow" on |
+## 1. Who can put a reading into the app
+
+| Way in | Who can use it | With "Only take readings from apps I allow" on |
 |---|---|---|
-| xDrip+ broadcast (`XdripBroadcastReceiver`) | **Any app on the phone.** It can send a made-up value, time, trend and source name | Only an app that Android names and the user has allowed. Anything else is refused before it is read |
-| Import history (`JugglucoHistory`, `127.0.0.1:17580`), also tried by itself when the app opens | **Any app on the phone** that answers on that port first | Refused, both by itself and with the button. Android does not tell an app who answers on a port |
-| Direct sensor (`OttaiBleReader`) | The sensor, over Bluetooth, with its own keys. No other app | Not changed, never refused |
-| Restart after reboot (`BootReceiver`) | Android only: other apps may not send this message. It carries no reading | Not changed |
-| Opening the app (`MainActivity`) | Any app can open the screen. It reads nothing from the caller | Not changed |
-| Background service, log sharing (`SensorService`, `FileProvider`) | Closed to other apps. Log sharing only sends out | Not changed |
-| Windows app | Reads the web address that the user types, over Wi-Fi. It does not check who answers | Not changed: the switch is in the Android app only |
+| xDrip+ broadcast (`XdripBroadcastReceiver`) | **Any app on the phone** | Only an app that Android names and the user has allowed. Anything else is refused before it is read |
+| Import history (`127.0.0.1:17580`), by the button and by itself when the app opens | **Any app on the phone** that answers on that port first | Does not run, either way. Android does not tell an app who answers on a port |
+| Direct sensor | The sensor, over Bluetooth, with its own keys | Never refused |
+| Restart after reboot, opening the app, background service, log sharing | None of them takes a reading | Not changed |
+| Windows app | Reads the web address its user types. It does not check who answers | The switch is in the phone app only |
 
-## The switch is off by default
+The top of the screen says where the current reading came from: **From the sensor**, **From another app** or **Imported**. A name that another app gives itself is shown lower down, as "it calls itself".
 
-Off, everything works as before. On, this **can stop**:
+## 2. The switch
+
+Off until the user chooses. While it is off, the screen says "Readings from other apps on this phone are being accepted."
+
+The choice is stored in two places. If one is lost or damaged, the switch counts as **on**, other apps and import are refused, and the screen asks the user to choose again. If both are lost at the same moment, the app cannot tell this from a new installation, and the switch is off, with the line above on the screen.
+
+On, this **can stop**:
 
 - **All readings through JugglucoNG or xDrip+ on Android 13 or older.** Android does not name the sender there.
-- **The same on Android 14 and later, unless the sending app shares its name.** Whether JugglucoNG and xDrip+ do has not been checked: `[VERIFY on a phone]`. If they don't, the switch suits only someone who reads the sensor directly.
+- **The same on Android 14 and later, unless the sending app shares its name.** Not checked for JugglucoNG or xDrip+: `[VERIFY on a phone]`.
 - **Import history**, always.
 
-The app says how many readings it refused. After 15 minutes without a new reading the last value goes stale, as before.
+A refused app that Android names appears with an **Allow** button. The check uses the package name. If an allowed app is removed and another is installed under the same name, that app is accepted too.
 
-## How an app gets allowed
+## 3. Readings dated later than the phone's clock
 
-With the switch on, a refused app that Android names appears in the card with an **Allow** button. No app is on the list to start with.
-The check uses the package name that Android vouches for. If an allowed app is removed and another app is installed under the same name, that app is accepted too.
+One rule for every way in (`ReadingTime`). The tolerance is **5 minutes**.
 
-## Known, and not changed
+| Reading | What happens |
+|---|---|
+| More than 5 minutes ahead | Not accepted. The screen says how many, and to check the phone's date and time |
+| Up to 5 minutes ahead | Kept, but not shown before its own time has come |
+| Already stored by an older build, more than 5 minutes ahead | Set aside when the app starts: kept, never shown, and the screen says so |
+| From the sensor, up to 2 minutes ahead | Dated now, so it shows at once. The value is not touched. (The reader drops anything later, as before) |
 
-While the switch is off, a made-up reading that arrives less than 30 seconds before a real one keeps the real one out (`ReadingRepository.merge` keeps the first).
+- The current value is the newest reading that is **not later than now**. After 15 minutes without one, the screen shows dashes.
+- When a sensor reading and one from another source are less than 30 seconds apart, the sensor's is kept.
+- If the phone's clock is changed while the app runs, the stored readings are looked at again. Real readings can be set aside when the clock was wrong. Once their time has come, the screen offers to put them back. It never does this by itself, because a made-up reading would come back too.
+- Old readings are deleted 90 days before the newest reading, not before the clock, so a clock that runs ahead deletes nothing.
+
+## 4. What this does not do
+
+- With the switch off, a made-up reading dated **now** is still accepted and shown, marked "From another app" or "Imported".
+- An allowed app can send anything.
+- Two readings from other sources, less than 30 seconds apart: the first one stays.

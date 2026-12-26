@@ -24,3 +24,14 @@ fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit): Shown {
         source = newest?.let { ReadingSource.label(it.source) },
     )
 }
+
+fun ageText(ageMs: Long): String {
+    val min = ageMs / 60_000
+    return when {
+        ageMs < 0 -> "at a time later than this clock"
+        min < 1 -> "just now"
+        min < 60 -> "$min min ago"
+        min < 24 * 60 -> "${min / 60} h ago"
+        else -> "${min / (24 * 60)} days ago"
+    }
+}

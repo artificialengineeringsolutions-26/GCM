@@ -1,5 +1,6 @@
 package com.aes.gcm.source
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import java.io.File
@@ -55,6 +56,8 @@ object SourceCheck {
                 State.UNREADABLE
             }
 
+        // commit, not apply: the choice must be on the phone before the screen says so.
+        @SuppressLint("ApplySharedPref")
         fun choose(on: Boolean) {
             val word = if (on) ON else OFF
             // If either write fails the two differ, and the state is UNREADABLE: closed.

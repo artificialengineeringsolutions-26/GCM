@@ -26,6 +26,8 @@ If something goes wrong, use **Share log**. Passwords, tokens and keys are never
 2. In JugglucoNG, open **Settings › Broadcast › xDrip broadcast** and tick **GCM Reader**. Each new reading, about one a minute, then appears in this app.
 3. Optional, to load past readings: in JugglucoNG, turn on **Settings › Web server** (port 17580), or xDrip+'s xDrip Web Service. Then tap **Import history** in this app. It only connects to `127.0.0.1` on your own phone.
 
+A reading dated more than 5 minutes later than the phone's clock is not accepted, and the screen says so.
+
 Any app on the phone can send a reading this way. **Only take readings from apps I allow** (off by default) refuses the ones you have not allowed, but it can also stop JugglucoNG or xDrip+: read `docs/READING_SOURCES.md` first. Direct reading is not affected.
 
 
