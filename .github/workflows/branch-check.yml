@@ -33,6 +33,13 @@ jobs:
       - name: Lint result
         if: always()
         run: echo "Lint (report only) finished with - ${{ steps.lint.outcome }}. The full report is in the branch-check-reports artifact." >> "$GITHUB_STEP_SUMMARY"
+      # Print every lint finding in the run log as well: the report artifact cannot be downloaded from
+      # every network, and Gradle itself prints only the first error.
+      - name: Lint findings (full text)
+        if: always()
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [ -f "$report" ]; then cat "$report"; else echo "No lint text report was written."; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
