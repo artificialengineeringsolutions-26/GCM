@@ -66,7 +66,10 @@ internal fun SourceCheckCard(nowMs: Long) {
             if (state.refused > 0) Note("${state.refused} readings from other apps were refused.")
             state.refusedApp?.let { app ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$app wants to send readings", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        "$app wants to send readings. Allow it only if you installed it to read your sensor.",
+                        fontSize = 14.sp, modifier = Modifier.weight(1f),
+                    )
                     TextButton(onClick = { settings.allow(app); changes++ }) { Text("Allow") }
                 }
             }

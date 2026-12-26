@@ -84,8 +84,13 @@ fun HomeScreen() {
             val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch() }
             historyStatus = result.fold(
                 onSuccess = { list ->
-                    ReadingRepository.addAll(list)
-                    "Imported ${list.size} readings."
+                    // Ask again: the switch may have been turned on while the import was running.
+                    if (SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) {
+                        ReadingRepository.addAll(list)
+                        "Imported ${list.size} readings."
+                    } else {
+                        "Not imported: the switch was turned on."
+                    }
                 },
                 onFailure = { "Couldn't reach the web server on this phone. Turn it on in JugglucoNG or xDrip+." },
             )
@@ -96,7 +101,9 @@ fun HomeScreen() {
     LaunchedEffect(Unit) {
         if (!SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) return@LaunchedEffect
         val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch(count = 300) }
-        result.getOrNull()?.let { ReadingRepository.addAll(it) }
+        result.getOrNull()?.let {
+            if (SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) ReadingRepository.addAll(it)
+        }
     }
 
     val latest = readings.lastOrNull()
