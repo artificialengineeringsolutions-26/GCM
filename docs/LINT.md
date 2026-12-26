@@ -24,4 +24,4 @@ table below is new: read it, then fix it or add it here with the reason.
 | `OldTargetApi` | 1 | Moving to a newer Android target changes background and Bluetooth rules. A job of its own, with a test on a phone |
 | `InlinedApi` | 1 | The name of a permission, used only as a key to look up an answer. Safe on old versions |
 | `MonochromeLauncherIcon` | 1 | Looks only: no themed icon |
-| `ExportedReceiver` | 1 | **Known limit, not a false alarm.** The xDrip+ receiver must be open so that JugglucoNG can send readings to it, so any app on the phone could send a made-up reading. Asking for a permission could stop the real readings, so it needs a decision and a test on a phone |
+| `ExportedReceiver` | 1 | **Known limit, not a false alarm.** The xDrip+ receiver must be open so that JugglucoNG can send readings to it. The app now has a switch, off by default, that refuses senders the user has not allowed: `docs/READING_SOURCES.md` |

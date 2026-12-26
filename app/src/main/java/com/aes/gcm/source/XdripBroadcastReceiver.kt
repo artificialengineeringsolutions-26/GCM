@@ -3,6 +3,7 @@ package com.aes.gcm.source
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
@@ -15,12 +16,22 @@ import com.aes.gcm.data.ReadingRepository
  * others) or xDrip+ itself. Readings arrive in mg/dL whatever unit the sender displays.
  *
  * In JugglucoNG: Settings > Broadcast > xDrip broadcast, then tick "GCM Reader" (com.aes.gcm).
+ * Any app on the phone can send this broadcast. [SourceCheck] refuses senders the user has not allowed, when it is on.
+ *
  * JugglucoNG also re-sends missed readings (backfill) the same way, under their own timestamps.
  */
 class XdripBroadcastReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
+        // Ask first, so that a refused message changes nothing: no reading, no source name, no sensor day.
+        val check = SourceCheck.Settings(context)
+        val sender = if (Build.VERSION.SDK_INT >= 34) sentFromPackage else null
+        if (SourceCheck.broadcast(check.checkOn, sender, check.allowed) != SourceCheck.Verdict.ACCEPT) {
+            check.noteRefused(sender)
+            Log.i(TAG, "reading refused by the source check")
+            return
+        }
         val reading = parse(
             mgdl = intent.getDoubleExtra(EXTRA_BG_ESTIMATE, Double.NaN),
             timeMs = intent.getLongExtra(EXTRA_TIMESTAMP, 0L),

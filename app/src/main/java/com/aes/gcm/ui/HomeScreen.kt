@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.source.JugglucoHistory
+import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -74,6 +75,10 @@ fun HomeScreen() {
     }
 
     fun importHistory() {
+        if (!SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) {
+            historyStatus = "Not imported: \"Only take readings from apps I allow\" is on, and Android can't say which app answers."
+            return
+        }
         historyStatus = "Importing…"
         scope.launch {
             val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch() }
@@ -89,6 +94,7 @@ fun HomeScreen() {
 
     // Quietly try to fill history once when the screen opens; it's fine if the server is off.
     LaunchedEffect(Unit) {
+        if (!SourceCheck.historyAllowed(SourceCheck.Settings(context).checkOn)) return@LaunchedEffect
         val result = withContext(Dispatchers.IO) { JugglucoHistory.fetch(count = 300) }
         result.getOrNull()?.let { ReadingRepository.addAll(it) }
     }
@@ -131,6 +137,8 @@ fun HomeScreen() {
                 historyStatus = historyStatus,
                 onImport = ::importHistory,
             )
+            Spacer(Modifier.height(14.dp))
+            SourceCheckCard(now)
             Text(
                 "Not a medical device. Check with a finger-prick meter or the official Ottai app before treatment decisions.",
                 color = GcmColors.TextMuted,
