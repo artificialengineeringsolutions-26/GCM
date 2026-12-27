@@ -19,6 +19,7 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
     override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
+    override fun startOfNthNewestDay(n: Int, limitMs: Long) = rows.keys.filter { it <= limitMs }.map { it / 86_400_000L }.distinct().sortedDescending().getOrNull(n - 1)?.times(86_400_000L)
     override fun setAsideLaterThan(limitMs: Long) { rows.values.filter { it.timeMs > limitMs }.forEach { aside.putIfAbsent(it.timeMs, it); rows.remove(it.timeMs) } }
     override fun setAsideTimes() = aside.keys.toList()
     override fun putBack(limitMs: Long) { aside.values.filter { it.timeMs <= limitMs }.forEach { rows.putIfAbsent(it.timeMs, it); aside.remove(it.timeMs) } }

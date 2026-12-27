@@ -140,6 +140,26 @@ class EntryPointsTest {
         assertEquals("90", screen().value); assertEquals(2, store.rows.size)
     }
 
+    /** The reviewer's case: 51 stored readings, the clock a year ahead, one new reading, a restart. */
+    @Test fun clockAhead_aNewReading_andARestart_deleteNothing() {
+        for (ahead in listOf(60 * min, 91 * 24 * 60 * min, year, 10 * year)) {
+            val s = MemoryStore((0..50L).map { Reading(now - it * min, 60.0, null, ReadingSource.SENSOR) }); start(s)
+            now += ahead; ReadingRepository.checkClock(); sensor(50.0); assertEquals("50", screen().value)
+            repeat(3) { start(s); pass(min); sensor(50.0) }
+            assertEquals(51, s.rows.values.count { it.mgdl == 60.0 })
+            now -= ahead; start(s); sensor(49.0)
+            assertEquals("49", screen().value); assertEquals(51, s.rows.values.count { it.mgdl == 60.0 })
+        }
+    }
+
+    @Test fun cleanUp_keepsNinetyDaysOfReadings_andStillDeletesOlderOnes() {
+        val day = 24 * 60 * min
+        val s = MemoryStore((0..120L).map { Reading(now - it * day, 60.0, null, ReadingSource.SENSOR) }); start(s)
+        assertEquals(91, s.rows.size); assertTrue(s.rows.firstKey() == now - 90 * day)
+        val sparse = MemoryStore((0..60L).map { Reading(now - it * 7 * day, 60.0) }); start(sparse)
+        assertEquals("too few days with readings to prove that time has passed", 61, sparse.rows.size)
+    }
+
     @Test fun clockBehind_setsAside_tells_andTheUserCanPutBack() {
         start(Reading(now, 90.0, null, ReadingSource.SENSOR))
         now -= 60 * min; ReadingRepository.checkClock()

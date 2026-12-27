@@ -16,8 +16,8 @@ object ReadingRepository {
 
     /** Readings kept in memory and shown on the screen. */
     internal val WINDOW_MS = TimeUnit.DAYS.toMillis(3)
-    /** Readings kept on the phone. */
-    internal val KEEP_MS = TimeUnit.DAYS.toMillis(90)
+    /** Days of readings kept on the phone. */
+    internal const val KEEP_DAYS = 90
     /** Two readings closer than this are the same reading arriving twice (e.g. broadcast + history). */
     private val SAME_READING_MS = TimeUnit.SECONDS.toMillis(30)
 
@@ -86,10 +86,20 @@ object ReadingRepository {
         lookedAtMs = now
         lookedAtElapsedMs = elapsed()
         s.setAsideLaterThan(if (behind) now else now + ReadingTime.TOLERANCE_MS)
-        // Counted back from the newest reading, so a clock that runs ahead cannot delete everything.
-        s.newestUpTo(now)?.let { s.deleteOlderThan(it - KEEP_MS) }
+        cleanUp(s, now)
         _readings.value = s.since(now - WINDOW_MS)
         publishAhead(s, now)
+    }
+
+    /**
+     * Deletes readings older than 90 days, but never by the clock alone. A clock that jumps ahead leaves a gap: many
+     * days pass on the calendar without a reading. So the days that hold readings are counted. A reading is deleted
+     * only when 90 later days hold readings, and it is also more than 90 days older than the newest one.
+     */
+    private fun cleanUp(s: ReadingStore, now: Long) {
+        val newest = s.newestUpTo(now) ?: return
+        val keepFrom = s.startOfNthNewestDay(KEEP_DAYS, now) ?: return
+        s.deleteOlderThan(minOf(keepFrom, newest - TimeUnit.DAYS.toMillis(KEEP_DAYS.toLong())))
     }
 
     /** Looks at the clock again. Call it now and then while the screen is open. */

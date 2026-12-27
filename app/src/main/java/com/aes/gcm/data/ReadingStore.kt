@@ -10,6 +10,12 @@ internal interface ReadingStore {
     /** The newest stored time that is not later than [limitMs]. */
     fun newestUpTo(limitMs: Long): Long?
 
+    /**
+     * The start of the [n]th newest day (UTC) that holds a reading not later than [limitMs], or null when fewer
+     * than [n] days hold one.
+     */
+    fun startOfNthNewestDay(n: Int, limitMs: Long): Long?
+
     /** Moves readings later than [limitMs] out of the readings, into a list that is kept but never shown. */
     fun setAsideLaterThan(limitMs: Long)
     fun setAsideTimes(): List<Long>

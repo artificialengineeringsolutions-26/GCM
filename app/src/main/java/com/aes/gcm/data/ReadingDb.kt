@@ -9,6 +9,10 @@ import android.database.sqlite.SQLiteOpenHelper
 internal class ReadingDb(context: Context) :
     SQLiteOpenHelper(context, "readings.db", null, 1), ReadingStore {
 
+    private companion object {
+        const val DAY_MS = 86_400_000L
+    }
+
     // Added without a new version number, so that an older build can still open the file.
     override fun onOpen(db: SQLiteDatabase) {
         if (!db.isReadOnly) {
@@ -79,6 +83,12 @@ internal class ReadingDb(context: Context) :
     override fun newestUpTo(limitMs: Long): Long? =
         readableDatabase.rawQuery("SELECT MAX(time_ms) FROM readings WHERE time_ms <= ?", arrayOf(limitMs.toString()))
             .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+
+    override fun startOfNthNewestDay(n: Int, limitMs: Long): Long? =
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT time_ms / $DAY_MS AS d FROM readings WHERE time_ms <= ? ORDER BY d DESC LIMIT 1 OFFSET ${n - 1}",
+            arrayOf(limitMs.toString()),
+        ).use { if (it.moveToFirst()) it.getLong(0) * DAY_MS else null }
 
     override fun setAsideLaterThan(limitMs: Long) = move("readings", "set_aside", "time_ms > ?", limitMs)
 
