@@ -13,4 +13,6 @@ data class Reading(
     val mgdl: Double,
     val trend: String? = null,
     val source: String = "",
+    /** The phone's clock was wrong when this was stored, or later: it is kept, but never taken for the current one. */
+    val doubtfulTime: Boolean = false,
 )

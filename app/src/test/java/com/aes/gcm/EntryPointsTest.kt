@@ -5,7 +5,10 @@ import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.data.ReadingTime
+import com.aes.gcm.ottai.OttaiReading
+import com.aes.gcm.ottai.OttaiRecord
 import com.aes.gcm.ottai.OttaiSample
+import com.aes.gcm.ottai.SensorSamples
 import com.aes.gcm.source.DirectSensor
 import com.aes.gcm.source.HistoryImport
 import com.aes.gcm.source.JugglucoHistory
@@ -68,9 +71,9 @@ class EntryPointsTest {
 
     @Test fun setAsideList_saysWhen_howMuch_whereFrom_andWhy() {
         now = 1_798_340_400_000L // 27 Dec 2026, 3:00 UTC
-        start(Reading(now + 24 * 60 * min, 100.0, null, ReadingSource.IMPORTED), Reading(now + 48 * 60 * min, 90.0, null, ReadingSource.SENSOR))
+        start(Reading(now + 24 * 60 * min, 100.0, null, ReadingSource.IMPORTED), Reading(now + 48 * 60 * min, 90.0, null, ReadingSource.ANOTHER_APP))
         val lines = asideLines(ReadingRepository.ahead.value, Glucose.Unit.MGDL, java.util.TimeZone.getTimeZone("UTC"))
-        assertEquals(listOf("28 Dec 2026, 3:00 · 100 mg/dL · Imported", "29 Dec 2026, 3:00 · 90 mg/dL · From the sensor"), lines.map { it.what })
+        assertEquals(listOf("28 Dec 2026, 3:00 · 100 mg/dL · Imported", "29 Dec 2026, 3:00 · 90 mg/dL · From another app"), lines.map { it.what })
         assertEquals("Not shown: this is later than the phone's clock, which said 27 Dec 2026, 3:00.", lines[0].why)
         pass(60 * min); start(store) // the clock at the time it was set aside stays
         assertEquals(lines, asideLines(ReadingRepository.ahead.value, Glucose.Unit.MGDL, java.util.TimeZone.getTimeZone("UTC")))
@@ -97,8 +100,6 @@ class EntryPointsTest {
 
     @Test fun futureReading_straightIntoTheRepository() { ReadingRepository.add(Reading(now + year, 100.0)); realOnesStayOnScreen(1, 0) }
 
-    @Test fun futureReading_byTheSensor() { assertNull(sensor(100.0, now + 60 * min)); realOnesStayOnScreen(1, 0) }
-
     // ---------- the tolerance ----------
 
     @Test fun tolerance_isFiveMinutes_andAReadingWaitsForItsTime() {
@@ -116,6 +117,82 @@ class EntryPointsTest {
     @Test fun sensorSampleALittleAhead_showsAtOnce_withItsValueUntouched() {
         assertTrue(sensor(123.4, now + 90_000)!!.startsWith("123 mg/dL at "))
         assertEquals("123", screen().value); assertEquals(123.4, store.rows.values.single().mgdl, 0.0)
+    }
+
+    // ---------- the sensor against a wrong phone clock: from the decoded record to the screen ----------
+
+    /** The sensor was started 5 days ago by its own count, which is right. Only the phone's clock is wrong. */
+    private inner class Sensor(private var truth: Long, private val startedAt: Long = truth - 5 * 24 * 60 * min) {
+        private var anchor = 0L
+        private fun record(no: Int, mmol: Double) = OttaiReading(OttaiRecord(no, 0, no * 60, 7_691, 31.0, ByteArray(12)), mmol, startedAt + no * min, true)
+        fun number() = ((truth - startedAt) / min).toInt()
+        fun send(live: Boolean, vararg r: Pair<Int, Double>): Int {
+            val got = SensorSamples.accept(r.map { record(it.first, it.second) }, live, now, anchor, startedAt, 0L)
+            anchor = got.streamStartMs; said = DirectSensor.store(got.samples, now); return got.samples.size
+        }
+        fun live(mmol: Double) = send(true, number() to mmol)
+        fun minute() { truth += min; pass(min) }
+        var said: String? = null
+    }
+
+    @Test fun wrongPhoneClock_theSensorReadingAlwaysShows_withTheWarningWhereItApplies() {
+        for (off in listOf(1, 3, 5, 10, 60, 24 * 60)) for (sign in listOf(-1, 1)) for (switchOn in listOf(true, false)) {
+            settings.choose(switchOn)
+            val truth = now; now += sign * off * min; start()
+            val x = Sensor(truth)
+            for (k in 0 until 20) {
+                val what = "clock ${sign * off} min, minute $k"
+                val mmol = 3.0 + k * 0.1
+                assertEquals(what, 1, x.live(mmol))
+                val want = Glucose.format(mmol.toFloat() * 18.0, Glucose.Unit.MGDL)
+                assertEquals(what, want, screen().value); assertEquals(what, "From the sensor", screen().source)
+                assertTrue(what, x.said!!.startsWith("$want mg/dL at ")); assertEquals(what, off > 2, x.said!!.endsWith("check the phone's clock"))
+                val warned = notices(SourceCheck.State.ON, ReadingRepository.ahead.value)
+                if (off <= 2) assertEquals(what, emptyList<String>(), warned)
+                else { val span = when { off < 120 -> "$off minutes"; else -> "24 hours" }; assertTrue(what + warned, warned.single().startsWith("The phone's clock and the sensor disagree by about $span: the phone is ${if (sign < 0) "behind" else "ahead"}.")) }
+                x.minute()
+            }
+            assertEquals("none was lost", 20, store.rows.size); assertEquals(0, ReadingRepository.ahead.value.refused); assertEquals(0, ReadingRepository.ahead.value.setAside)
+            now = truth
+        }
+    }
+
+    @Test fun clockSetWrongWhileReading_nothingIsLost_andTheWarningGoesWhenItIsRight() {
+        for (off in listOf(-60, -10, -5, -3, -1, 1, 3, 5, 10, 60)) {
+            start(); val x = Sensor(now)
+            repeat(10) { x.live(5.0); x.minute() }
+            now += off * min
+            repeat(10) { x.live(3.0); assertEquals("clock $off", "54", screen().value); x.minute() }
+            now -= off * min; ReadingRepository.checkClock()
+            x.live(4.0); assertEquals("clock $off, corrected", "72", screen().value)
+            assertFalse(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).any { "disagree" in it })
+            assertEquals("clock $off", 10, store.rows.values.count { it.mgdl == 90.0 }); assertEquals("clock $off", 10, store.rows.values.count { Glucose.format(it.mgdl, Glucose.Unit.MGDL) == "54" })
+        }
+    }
+
+    @Test fun historyFromTheSensor_afterTheClockWasSetBack_keepsEveryRecordAndItsSpacing() {
+        for (off in listOf(0, 1, 2, 3, 5, 10, 60)) {
+            start(); val x = Sensor(now); x.live(5.0); repeat(30) { x.minute() }; now -= off * min
+            x.live(3.0); val n = x.number()
+            assertEquals(29, x.send(false, *(1..29).map { n - 30 + it to 4.0 }.toTypedArray()))
+            val back = store.rows.values.filter { Glucose.format(it.mgdl, Glucose.Unit.MGDL) == "72" }.map { it.timeMs }
+            assertEquals("clock -$off", 29, back.size); assertTrue(back.zipWithNext().all { (a, b) -> b - a in (min - 5)..(min + 5) }); assertTrue(back.max() <= now)
+            assertEquals("54", screen().value)
+        }
+    }
+
+    @Test fun warmup_isNotProlongedByAClockThatIsBehind_andStillHolds() {
+        val truth = now; now -= 60 * min; start()
+        assertEquals("running for 40 minutes: shown", 1, Sensor(truth, truth - 40 * min).live(5.0))
+        now = truth; start()
+        assertEquals("running for 5 minutes: not shown, as before", 0, Sensor(truth, truth - 5 * min).live(5.0))
+    }
+
+    @Test fun aReadingTakenWhileTheClockWasFast_neverPassesForTheCurrentOneLater() {
+        val x = Sensor(now); now += 60 * min; start(); repeat(30) { x.live(10.0); x.minute() }
+        now -= 60 * min; ReadingRepository.checkClock(); assertNull(screen().value)
+        assertTrue(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).any { it.startsWith("30 readings from the sensor are dated later") })
+        pass(75 * min); start(store); assertNull("dated 1 minute ago, taken 90 minutes ago", screen().value); assertEquals(30, store.rows.size)
     }
 
     // ---------- a fresh sensor reading always wins ----------
@@ -152,7 +229,7 @@ class EntryPointsTest {
     @Test fun clockAhead_showsNoOldReadingAsCurrent_andDeletesNothing() {
         start(Reading(now - 60 * min, 80.0, null, ReadingSource.SENSOR), Reading(now, 90.0, null, ReadingSource.SENSOR))
         now += year; ReadingRepository.checkClock()
-        assertNull(screen().value)
+        assertNull(screen().value); pass(5_000)
         now -= year; ReadingRepository.checkClock()
         assertEquals("90", screen().value); assertEquals(2, store.rows.size)
     }
@@ -182,7 +259,7 @@ class EntryPointsTest {
     }
 
     @Test fun clockBehind_setsAside_tells_andTheUserCanPutBack() {
-        start(Reading(now, 90.0, null, ReadingSource.SENSOR))
+        start(Reading(now, 90.0, null, ReadingSource.ANOTHER_APP))
         now -= 60 * min; ReadingRepository.checkClock()
         assertNull(screen().value); asideIs(1, 0)
         now += 60 * min; ReadingRepository.checkClock()
@@ -202,7 +279,9 @@ class EntryPointsTest {
             if (step % 6 == 0) sensor(50.0)
             assertEquals("after ${step * 10} s", "50", screen().value); pass(10_000)
         }
-        now += 24 * 60 * min - 10_000; ReadingRepository.checkClock(); ReadingRepository.putBack()
+        assertTrue(ReadingRepository.ahead.value.waiting > 0); assertEquals("sensor readings are never set aside", 0, ReadingRepository.ahead.value.setAside)
+        now += 24 * 60 * min - 10_000; ReadingRepository.checkClock()
+        assertEquals("back in the chart without a tap", 2881, ReadingRepository.readings.value.count { it.mgdl == 180.0 })
         assertEquals("no real reading is lost", 2881, store.rows.values.count { it.mgdl == 180.0 })
     }
 

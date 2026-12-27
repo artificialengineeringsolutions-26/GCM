@@ -1,7 +1,8 @@
 package com.aes.gcm.data
 
 /**
- * The one rule for time-stamps later than the clock of this device. Every way in uses it.
+ * The one rule for time-stamps later than the clock of this device, for readings that come from outside the app:
+ * another app or an import. A reading taken from the sensor by this phone is never refused, see [notLaterThan].
  *
  *  - More than [TOLERANCE_MS] ahead: not accepted as a reading.
  *  - Ahead by less than that: kept, but not shown before its own time has come, see [current].
@@ -10,7 +11,19 @@ object ReadingTime {
     /** Five minutes: clocks of two apps or devices differ a little. */
     const val TOLERANCE_MS = 5 * 60_000L
 
+    /** Phones set their clock right by a few seconds now and then. That is not a changed clock. */
+    const val JITTER_MS = 10_000L
+
     fun isAhead(timeMs: Long, nowMs: Long): Boolean = timeMs > nowMs + TOLERANCE_MS
+
+    /**
+     * Readings the phone took from the sensor itself were taken by now, whatever their time says. If the newest is
+     * later than now, all move back by as much, so none is lost and the time between them stays.
+     */
+    fun notLaterThan(nowMs: Long, sensor: List<Reading>): List<Reading> {
+        val over = (sensor.maxOfOrNull { it.timeMs } ?: return sensor) - nowMs
+        return if (over <= 0L) sensor else sensor.map { it.copy(timeMs = it.timeMs - over) }
+    }
 
     /**
      * The reading to show as the main number, or null. [readings] may be in any order.
@@ -23,7 +36,7 @@ object ReadingTime {
      * dated from then on can be current.
      */
     fun current(readings: List<Reading>, nowMs: Long, fromMs: Long = 0L): Reading? {
-        val upToNow = readings.filter { it.timeMs in fromMs..nowMs }
+        val upToNow = readings.filter { it.timeMs in fromMs..nowMs && !it.doubtfulTime }
         val sensor = upToNow.filter { it.source == ReadingSource.SENSOR }.maxByOrNull { it.timeMs }
         return if (!isStale(sensor, nowMs)) sensor else upToNow.maxByOrNull { it.timeMs }
     }
@@ -33,15 +46,15 @@ object ReadingTime {
         reading == null || nowMs - reading.timeMs !in 0..Glucose.STALE_MS
 
     /**
-     * True when the clock was changed between two looks: it moved by more than a minute more, or less, than the
+     * True when the clock was changed between two looks: it moved by more than [JITTER_MS] more, or less, than the
      * time that really passed ([elapsedMs] counts since the phone started and is not touched by clock changes).
      */
     fun clockWasChanged(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
-        kotlin.math.abs((nowMs - wasNowMs) - (elapsedMs - wasElapsedMs)) > 60_000L
+        kotlin.math.abs((nowMs - wasNowMs) - (elapsedMs - wasElapsedMs)) > JITTER_MS
 
     /** [clockWasChanged], and it now shows an earlier time than it should. */
     fun clockWasSetBack(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
-        (nowMs - wasNowMs) - (elapsedMs - wasElapsedMs) < -60_000L
+        (nowMs - wasNowMs) - (elapsedMs - wasElapsedMs) < -JITTER_MS
 }
 
 /** Where a reading came from, in the few words shown beside it. */

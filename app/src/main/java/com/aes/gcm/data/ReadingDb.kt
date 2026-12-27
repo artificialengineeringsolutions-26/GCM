@@ -20,6 +20,7 @@ internal class ReadingDb(context: Context) :
                 "CREATE TABLE IF NOT EXISTS set_aside (" +
                     "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '', clock_ms INTEGER NOT NULL DEFAULT 0)"
             )
+            db.execSQL("CREATE TABLE IF NOT EXISTS doubtful (time_ms INTEGER PRIMARY KEY)")
         }
     }
 
@@ -57,7 +58,8 @@ internal class ReadingDb(context: Context) :
     override fun since(fromMs: Long): List<Reading> {
         val out = ArrayList<Reading>()
         readableDatabase.query(
-            "readings", arrayOf("time_ms", "mgdl", "trend", "source"),
+            "readings",
+            arrayOf("time_ms", "mgdl", "trend", "source", "EXISTS (SELECT 1 FROM doubtful d WHERE d.time_ms = readings.time_ms)"),
             "time_ms >= ?", arrayOf(fromMs.toString()), null, null, "time_ms ASC",
         ).use { c ->
             while (c.moveToNext()) {
@@ -66,6 +68,7 @@ internal class ReadingDb(context: Context) :
                     mgdl = c.getDouble(1),
                     trend = if (c.isNull(2)) null else c.getString(2),
                     source = c.getString(3),
+                    doubtfulTime = c.getInt(4) != 0,
                 )
             }
         }
@@ -90,12 +93,24 @@ internal class ReadingDb(context: Context) :
             arrayOf(limitMs.toString()),
         ).use { if (it.moveToFirst()) it.getLong(0) * DAY_MS else null }
 
+    override fun sensorLaterThan(limitMs: Long): List<Long> {
+        val out = ArrayList<Long>()
+        readableDatabase.rawQuery(
+            "SELECT time_ms FROM readings WHERE time_ms > ? AND source = '${ReadingSource.SENSOR}' ORDER BY time_ms", arrayOf(limitMs.toString()),
+        ).use { while (it.moveToNext()) out += it.getLong(0) }
+        return out
+    }
+
+    override fun markDoubtful(timesMs: List<Long>) = inOneStep { db ->
+        for (t in timesMs) db.execSQL("INSERT OR IGNORE INTO doubtful (time_ms) VALUES (?)", arrayOf<Any>(t))
+    }
+
     override fun setAsideLaterThan(limitMs: Long, clockMs: Long) = inOneStep { db ->
         db.execSQL(
-            "INSERT OR IGNORE INTO set_aside (time_ms, mgdl, trend, source, clock_ms) SELECT time_ms, mgdl, trend, source, ? FROM readings WHERE time_ms > ?",
+            "INSERT OR IGNORE INTO set_aside (time_ms, mgdl, trend, source, clock_ms) SELECT time_ms, mgdl, trend, source, ? FROM readings WHERE time_ms > ? AND source <> '${ReadingSource.SENSOR}'",
             arrayOf<Any>(clockMs, limitMs),
         )
-        db.execSQL("DELETE FROM readings WHERE time_ms > ?", arrayOf<Any>(limitMs))
+        db.execSQL("DELETE FROM readings WHERE time_ms > ? AND source <> '${ReadingSource.SENSOR}'", arrayOf<Any>(limitMs))
     }
 
     override fun putBack(limitMs: Long) = inOneStep { db ->

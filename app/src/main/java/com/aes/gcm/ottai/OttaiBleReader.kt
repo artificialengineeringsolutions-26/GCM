@@ -40,7 +40,13 @@ import java.security.interfaces.ECPublicKey
 import java.util.UUID
 
 /** One decoded, accepted glucose sample. */
-data class OttaiSample(val timeMs: Long, val mgdl: Double, val dataNo: Int)
+data class OttaiSample(
+    val timeMs: Long,
+    val mgdl: Double,
+    val dataNo: Int,
+    /** Live samples only: the phone's clock minus the sensor's own time. Below 0, the phone is behind. */
+    val clockOffMs: Long? = null,
+)
 
 @SuppressLint("MissingPermission")
 class OttaiBleReader(
@@ -55,8 +61,6 @@ class OttaiBleReader(
     companion object {
         private const val TAG = "OttaiReader"
         private const val MTU = 247
-        private const val RECORD_INTERVAL_MS = 60_000L
-        private const val MGDL_PER_MMOL = 18.0
         private const val LIVE_POLL_MS = 60_000L
         private const val WATCHDOG_MS = 4 * 60_000L
         private const val RECONNECT_DELAY_MS = 10_000L
@@ -537,20 +541,15 @@ class OttaiBleReader(
             return
         }
         val now = System.currentTimeMillis()
-        val accepted = ArrayList<OttaiSample>()
-        for (r in readings) {
-            val mmol = r.adjustGlucose.toFloat()
-            val reject = OttaiOutputFilter.hardRejectReason(r.record, mmol)
-            if (reject != null) {
-                Log.i(TAG, "reject dataNo=${r.record.dataNo} $reject")
-                continue
-            }
-            val sampleMs = sampleTime(r, live, now)
-            if (sampleMs <= 0L || sampleMs > now + 2 * 60_000L) continue
-            if (OttaiConstants.isWithinWarmup(materials.activeTimeMs, sampleMs)) continue
-            if (OttaiConstants.isWithinWarmup(prefs.getLong("activated_at_$sensorId", 0L), sampleMs)) continue
-            accepted += OttaiSample(sampleMs, mmol * MGDL_PER_MMOL, r.record.dataNo)
+        val result = SensorSamples.accept(
+            readings, live, now, streamStartMs, materials.activeTimeMs, prefs.getLong("activated_at_$sensorId", 0L),
+        )
+        result.rejected.forEach { Log.i(TAG, it) }
+        if (result.streamStartMs != streamStartMs) {
+            streamStartMs = result.streamStartMs
+            prefs.edit().putLong("stream_start_$sensorId", streamStartMs).apply()
         }
+        val accepted = result.samples
         if (accepted.isNotEmpty()) {
             val newest = accepted.maxOf { it.dataNo }
             val previous = lastDataNo
@@ -563,26 +562,6 @@ class OttaiBleReader(
             if (live) maybeRequestGap(previous, newest)
         }
         if (!live) continueHistory()
-    }
-
-    /**
-     * When a sample was taken. dataNo counts minutes since the sensor started, so once one live
-     * sample anchors dataNo to the wall clock, every history record can be dated from it.
-     */
-    private fun sampleTime(r: OttaiReading, live: Boolean, now: Long): Long {
-        if (live) {
-            // The monitor time (activeTime + runtime) is right when it agrees with the clock.
-            val monitor = r.monitorTimeMs
-            val t = if (monitor > 0L && kotlin.math.abs(now - monitor) < 5 * 60_000L) monitor else now
-            val start = t - r.record.dataNo * RECORD_INTERVAL_MS
-            if (streamStartMs == 0L || kotlin.math.abs(start - streamStartMs) > 3 * 60_000L) {
-                streamStartMs = start
-                prefs.edit().putLong("stream_start_$sensorId", start).apply()
-            }
-            return t
-        }
-        if (streamStartMs > 0L) return streamStartMs + r.record.dataNo * RECORD_INTERVAL_MS
-        return r.monitorTimeMs
     }
 
     /** Ask for the records between the last one we stored and this live one, or recent history on first run. */

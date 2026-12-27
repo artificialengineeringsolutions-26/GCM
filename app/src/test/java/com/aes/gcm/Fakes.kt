@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
 import com.aes.gcm.data.Reading
+import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.data.ReadingStore
 import com.aes.gcm.data.SetAside
 import com.aes.gcm.source.XdripBroadcastReceiver
@@ -15,13 +16,16 @@ import java.nio.file.Files
 internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     val rows = stored.associateBy { it.timeMs }.toSortedMap()
     val aside = sortedMapOf<Long, SetAside>()
-    override fun since(fromMs: Long) = rows.values.filter { it.timeMs >= fromMs }
+    val doubtful = HashSet<Long>()
+    override fun since(fromMs: Long) = rows.values.filter { it.timeMs >= fromMs }.map { it.copy(doubtfulTime = it.timeMs in doubtful) }
+    override fun sensorLaterThan(limitMs: Long) = rows.values.filter { it.timeMs > limitMs && it.source == ReadingSource.SENSOR }.map { it.timeMs }
+    override fun markDoubtful(timesMs: List<Long>) { doubtful += timesMs }
     override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
     override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
     override fun startOfNthNewestDay(n: Int, limitMs: Long) = rows.keys.filter { it <= limitMs }.map { it / 86_400_000L }.distinct().sortedDescending().getOrNull(n - 1)?.times(86_400_000L)
-    override fun setAsideLaterThan(limitMs: Long, clockMs: Long) { rows.values.filter { it.timeMs > limitMs }.forEach { aside.putIfAbsent(it.timeMs, SetAside(it, clockMs)); rows.remove(it.timeMs) } }
+    override fun setAsideLaterThan(limitMs: Long, clockMs: Long) { rows.values.filter { it.timeMs > limitMs && it.source != ReadingSource.SENSOR }.forEach { aside.putIfAbsent(it.timeMs, SetAside(it, clockMs)); rows.remove(it.timeMs) } }
     override fun setAside() = aside.values.toList()
     override fun putBack(limitMs: Long) { aside.values.map { it.reading }.filter { it.timeMs <= limitMs }.forEach { rows.putIfAbsent(it.timeMs, it); aside.remove(it.timeMs) } }
 }

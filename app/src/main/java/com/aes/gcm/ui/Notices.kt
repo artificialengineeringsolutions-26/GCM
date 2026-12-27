@@ -19,6 +19,16 @@ internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): 
                 "Please choose again below.",
         )
     }
+    if (ReadingRepository.clockDisagrees(ahead.clockOffMs)) add(
+        "The phone's clock and the sensor disagree by about ${span(ahead.clockOffMs)}: the phone is " +
+            "${if (ahead.clockOffMs < 0) "behind" else "ahead"}. Readings from the sensor are still shown. " +
+            "Check the phone's date and time.",
+    )
+    if (ahead.waiting > 0) add(
+        "${count(ahead.waiting, "reading from the sensor is", "readings from the sensor are")} dated later than this phone's clock, " +
+            "so the clock is wrong now or was wrong then. Nothing is lost: they show once the clock has reached their time. " +
+            "Check the phone's date and time.",
+    )
     if (ahead.setAside > 0) add(
         "${count(ahead.setAside, "stored reading was", "stored readings were")} set aside and not shown: " +
             "dated later than this phone's clock. Check the phone's date and time.",
@@ -27,6 +37,11 @@ internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): 
         "${count(ahead.refused, "new reading was", "new readings were")} not accepted: " +
             "dated later than this phone's clock. Check the phone's date and time.",
     )
+}
+
+private fun span(ms: Long): String {
+    val min = (kotlin.math.abs(ms) + 30_000L) / 60_000L
+    return if (min < 120) "$min minutes" else if (min < 2880) "${min / 60} hours" else "${min / 1440} days"
 }
 
 private fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"

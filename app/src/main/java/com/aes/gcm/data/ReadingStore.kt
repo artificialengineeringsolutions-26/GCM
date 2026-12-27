@@ -19,7 +19,16 @@ internal interface ReadingStore {
      */
     fun startOfNthNewestDay(n: Int, limitMs: Long): Long?
 
-    /** Moves readings later than [limitMs] out of the readings, into a list that is kept apart. [clockMs] is now. */
+    /** Times of the readings from the directly connected sensor that are later than [limitMs]. They stay stored. */
+    fun sensorLaterThan(limitMs: Long): List<Long>
+
+    /** From now on [since] gives these readings with [Reading.doubtfulTime]. */
+    fun markDoubtful(timesMs: List<Long>)
+
+    /**
+     * Moves readings later than [limitMs] out of the readings, into a list that is kept apart. [clockMs] is now.
+     * Never those from the directly connected sensor.
+     */
     fun setAsideLaterThan(limitMs: Long, clockMs: Long)
     fun setAside(): List<SetAside>
 
