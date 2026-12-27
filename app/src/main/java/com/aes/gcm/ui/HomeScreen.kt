@@ -119,7 +119,7 @@ fun HomeScreen() {
 
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
-            NoticesCard(sourceState, ahead, onPutBack = ReadingRepository::putBack)
+            NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack)
             TirCard(todayStats)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)

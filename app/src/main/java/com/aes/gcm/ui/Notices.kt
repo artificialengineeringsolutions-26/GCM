@@ -1,7 +1,13 @@
 package com.aes.gcm.ui
 
+import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.ReadingRepository
+import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.source.SourceCheck
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /** What the user must know about the readings on the screen, in plain words. */
 internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): List<String> = buildList {
@@ -24,3 +30,17 @@ internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): 
 }
 
 private fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
+
+/** One line of the list of readings that were set aside. */
+internal data class AsideLine(val what: String, val why: String)
+
+/** The list the user can open: the time on the reading, its value, where it came from, and why it is not shown. */
+internal fun asideLines(ahead: ReadingRepository.Ahead, unit: Glucose.Unit, zone: TimeZone = TimeZone.getDefault()): List<AsideLine> {
+    val day = SimpleDateFormat("d MMM yyyy, H:mm", Locale.ENGLISH).apply { timeZone = zone }
+    return ahead.list.map {
+        AsideLine(
+            "${day.format(Date(it.reading.timeMs))} · ${Glucose.format(it.reading.mgdl, unit)} ${unit.label} · ${ReadingSource.label(it.reading.source)}",
+            "Not shown: this is later than the phone's clock, which said ${day.format(Date(it.clockMs))}.",
+        )
+    }
+}

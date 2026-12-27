@@ -25,11 +25,13 @@ object ReadingRepository {
     data class Ahead(
         /** Not accepted since the app started. */
         val refused: Int = 0,
-        /** Stored earlier, now set aside. */
-        val setAside: Int = 0,
+        /** Stored earlier, now set aside, oldest first. */
+        val list: List<SetAside> = emptyList(),
         /** Of those, the ones whose time has come (after a clock was corrected, for example). */
         val canPutBack: Int = 0,
-    )
+    ) {
+        val setAside: Int get() = list.size
+    }
 
     private var store: ReadingStore? = null
     private var clock: () -> Long = System::currentTimeMillis
@@ -80,12 +82,12 @@ object ReadingRepository {
         val now = clock()
         val setBack = lookedAtMs > 0L && ReadingTime.clockWasSetBack(lookedAtMs, lookedAtElapsedMs, now, elapsed())
         val stored = s.newestUpTo(Long.MAX_VALUE) ?: 0L
-        val aside = s.setAsideTimes().maxOrNull() ?: 0L
+        val aside = s.setAside().maxOfOrNull { it.reading.timeMs } ?: 0L
         val behind = stored > (if (setBack) now else now + ReadingTime.TOLERANCE_MS) || ReadingTime.isAhead(aside, now)
         _currentFrom.value = if (behind) now else 0L
         lookedAtMs = now
         lookedAtElapsedMs = elapsed()
-        s.setAsideLaterThan(if (behind) now else now + ReadingTime.TOLERANCE_MS)
+        s.setAsideLaterThan(if (behind) now else now + ReadingTime.TOLERANCE_MS, now)
         cleanUp(s, now)
         _readings.value = s.since(now - WINDOW_MS)
         publishAhead(s, now)
@@ -130,8 +132,8 @@ object ReadingRepository {
     }
 
     private fun publishAhead(s: ReadingStore, now: Long) {
-        val aside = s.setAsideTimes()
-        _ahead.value = Ahead(refusedTimes.size, aside.size, aside.count { it <= now })
+        val aside = s.setAside()
+        _ahead.value = Ahead(refusedTimes.size, aside, aside.count { it.reading.timeMs <= now })
     }
 
     fun add(reading: Reading, onDone: () -> Unit = {}) = addAll(listOf(reading), onDone)

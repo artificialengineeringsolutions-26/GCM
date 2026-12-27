@@ -18,7 +18,7 @@ internal class ReadingDb(context: Context) :
         if (!db.isReadOnly) {
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS set_aside (" +
-                    "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '')"
+                    "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '', clock_ms INTEGER NOT NULL DEFAULT 0)"
             )
         }
     }
@@ -90,26 +90,38 @@ internal class ReadingDb(context: Context) :
             arrayOf(limitMs.toString()),
         ).use { if (it.moveToFirst()) it.getLong(0) * DAY_MS else null }
 
-    override fun setAsideLaterThan(limitMs: Long) = move("readings", "set_aside", "time_ms > ?", limitMs)
+    override fun setAsideLaterThan(limitMs: Long, clockMs: Long) = inOneStep { db ->
+        db.execSQL(
+            "INSERT OR IGNORE INTO set_aside (time_ms, mgdl, trend, source, clock_ms) SELECT time_ms, mgdl, trend, source, ? FROM readings WHERE time_ms > ?",
+            arrayOf<Any>(clockMs, limitMs),
+        )
+        db.execSQL("DELETE FROM readings WHERE time_ms > ?", arrayOf<Any>(limitMs))
+    }
 
-    override fun putBack(limitMs: Long) = move("set_aside", "readings", "time_ms <= ?", limitMs)
+    override fun putBack(limitMs: Long) = inOneStep { db ->
+        db.execSQL(
+            "INSERT OR IGNORE INTO readings (time_ms, mgdl, trend, source) SELECT time_ms, mgdl, trend, source FROM set_aside WHERE time_ms <= ?",
+            arrayOf<Any>(limitMs),
+        )
+        db.execSQL("DELETE FROM set_aside WHERE time_ms <= ?", arrayOf<Any>(limitMs))
+    }
 
-    override fun setAsideTimes(): List<Long> {
-        val out = ArrayList<Long>()
-        writableDatabase.query("set_aside", arrayOf("time_ms"), null, null, null, null, "time_ms").use {
-            while (it.moveToNext()) out += it.getLong(0)
+    override fun setAside(): List<SetAside> {
+        val out = ArrayList<SetAside>()
+        writableDatabase.query("set_aside", arrayOf("time_ms", "mgdl", "trend", "source", "clock_ms"), null, null, null, null, "time_ms").use { c ->
+            while (c.moveToNext()) {
+                out += SetAside(Reading(c.getLong(0), c.getDouble(1), if (c.isNull(2)) null else c.getString(2), c.getString(3)), c.getLong(4))
+            }
         }
         return out
     }
 
     /** Copies and deletes in one step, so a reading is never lost between the two tables. */
-    private fun move(from: String, to: String, where: String, limitMs: Long) {
+    private fun inOneStep(work: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase
-        val arg = arrayOf<Any>(limitMs)
         db.beginTransaction()
         try {
-            db.execSQL("INSERT OR IGNORE INTO $to (time_ms, mgdl, trend, source) SELECT time_ms, mgdl, trend, source FROM $from WHERE $where", arg)
-            db.execSQL("DELETE FROM $from WHERE $where", arg)
+            work(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()

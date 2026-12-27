@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingStore
+import com.aes.gcm.data.SetAside
 import com.aes.gcm.source.XdripBroadcastReceiver
 import java.io.File
 import java.nio.file.Files
@@ -13,16 +14,16 @@ import java.nio.file.Files
 /** Stand-ins for the parts of Android the tests need. Values, times and app names are made up. */
 internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     val rows = stored.associateBy { it.timeMs }.toSortedMap()
-    val aside = sortedMapOf<Long, Reading>()
+    val aside = sortedMapOf<Long, SetAside>()
     override fun since(fromMs: Long) = rows.values.filter { it.timeMs >= fromMs }
     override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
     override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
     override fun startOfNthNewestDay(n: Int, limitMs: Long) = rows.keys.filter { it <= limitMs }.map { it / 86_400_000L }.distinct().sortedDescending().getOrNull(n - 1)?.times(86_400_000L)
-    override fun setAsideLaterThan(limitMs: Long) { rows.values.filter { it.timeMs > limitMs }.forEach { aside.putIfAbsent(it.timeMs, it); rows.remove(it.timeMs) } }
-    override fun setAsideTimes() = aside.keys.toList()
-    override fun putBack(limitMs: Long) { aside.values.filter { it.timeMs <= limitMs }.forEach { rows.putIfAbsent(it.timeMs, it); aside.remove(it.timeMs) } }
+    override fun setAsideLaterThan(limitMs: Long, clockMs: Long) { rows.values.filter { it.timeMs > limitMs }.forEach { aside.putIfAbsent(it.timeMs, SetAside(it, clockMs)); rows.remove(it.timeMs) } }
+    override fun setAside() = aside.values.toList()
+    override fun putBack(limitMs: Long) { aside.values.map { it.reading }.filter { it.timeMs <= limitMs }.forEach { rows.putIfAbsent(it.timeMs, it); aside.remove(it.timeMs) } }
 }
 
 internal class MemoryPrefs : SharedPreferences {

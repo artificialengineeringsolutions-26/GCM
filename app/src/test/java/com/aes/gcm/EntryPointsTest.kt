@@ -11,6 +11,7 @@ import com.aes.gcm.source.HistoryImport
 import com.aes.gcm.source.JugglucoHistory
 import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
+import com.aes.gcm.ui.asideLines
 import com.aes.gcm.ui.notices
 import com.aes.gcm.ui.shown
 import org.junit.Assert.assertEquals
@@ -59,6 +60,20 @@ class EntryPointsTest {
         assertEquals(setAside, ReadingRepository.ahead.value.setAside)
         assertFalse(store.rows.values.any { it.mgdl == 100.0 })
         assertTrue(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).single().contains("later than this phone's clock"))
+    }
+
+    private fun asideIs(n: Int, canPutBack: Int) {
+        assertEquals(n, ReadingRepository.ahead.value.setAside); assertEquals(canPutBack, ReadingRepository.ahead.value.canPutBack)
+    }
+
+    @Test fun setAsideList_saysWhen_howMuch_whereFrom_andWhy() {
+        now = 1_798_340_400_000L // 27 Dec 2026, 3:00 UTC
+        start(Reading(now + 24 * 60 * min, 100.0, null, ReadingSource.IMPORTED), Reading(now + 48 * 60 * min, 90.0, null, ReadingSource.SENSOR))
+        val lines = asideLines(ReadingRepository.ahead.value, Glucose.Unit.MGDL, java.util.TimeZone.getTimeZone("UTC"))
+        assertEquals(listOf("28 Dec 2026, 3:00 · 100 mg/dL · Imported", "29 Dec 2026, 3:00 · 90 mg/dL · From the sensor"), lines.map { it.what })
+        assertEquals("Not shown: this is later than the phone's clock, which said 27 Dec 2026, 3:00.", lines[0].why)
+        pass(60 * min); start(store) // the clock at the time it was set aside stays
+        assertEquals(lines, asideLines(ReadingRepository.ahead.value, Glucose.Unit.MGDL, java.util.TimeZone.getTimeZone("UTC")))
     }
 
     // ---------- 100 over 50, 49, 48, at each way in ----------
@@ -163,11 +178,11 @@ class EntryPointsTest {
     @Test fun clockBehind_setsAside_tells_andTheUserCanPutBack() {
         start(Reading(now, 90.0, null, ReadingSource.SENSOR))
         now -= 60 * min; ReadingRepository.checkClock()
-        assertNull(screen().value); assertEquals(ReadingRepository.Ahead(0, 1, 0), ReadingRepository.ahead.value)
+        assertNull(screen().value); asideIs(1, 0)
         now += 60 * min; ReadingRepository.checkClock()
-        assertEquals("not put back by itself", ReadingRepository.Ahead(0, 1, 1), ReadingRepository.ahead.value)
+        asideIs(1, 1) // not put back by itself
         ReadingRepository.putBack()
-        assertEquals("90", screen().value); assertEquals(ReadingRepository.Ahead(), ReadingRepository.ahead.value)
+        assertEquals("90", screen().value); asideIs(0, 0)
     }
 
     /** Two days of real readings of 180, one a minute. Then the clock is set back a day, and the sensor says 50. */

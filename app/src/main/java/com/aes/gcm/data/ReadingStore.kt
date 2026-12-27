@@ -1,5 +1,8 @@
 package com.aes.gcm.data
 
+/** A stored reading that is not shown, and what the phone's clock said when it was taken off the screen. */
+data class SetAside(val reading: Reading, val clockMs: Long)
+
 /** What the repository needs from the phone's storage. [ReadingDb] is the real one; the tests use one in memory. */
 internal interface ReadingStore {
     fun since(fromMs: Long): List<Reading>
@@ -16,9 +19,9 @@ internal interface ReadingStore {
      */
     fun startOfNthNewestDay(n: Int, limitMs: Long): Long?
 
-    /** Moves readings later than [limitMs] out of the readings, into a list that is kept but never shown. */
-    fun setAsideLaterThan(limitMs: Long)
-    fun setAsideTimes(): List<Long>
+    /** Moves readings later than [limitMs] out of the readings, into a list that is kept apart. [clockMs] is now. */
+    fun setAsideLaterThan(limitMs: Long, clockMs: Long)
+    fun setAside(): List<SetAside>
 
     /** Moves readings that were set aside and are not later than [limitMs] back. A reading already there wins. */
     fun putBack(limitMs: Long)
