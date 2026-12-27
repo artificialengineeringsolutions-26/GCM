@@ -97,6 +97,8 @@ class EntryPointsTest {
 
     @Test fun futureReading_straightIntoTheRepository() { ReadingRepository.add(Reading(now + year, 100.0)); realOnesStayOnScreen(1, 0) }
 
+    @Test fun futureReading_byTheSensor() { assertNull(sensor(100.0, now + 60 * min)); realOnesStayOnScreen(1, 0) }
+
     // ---------- the tolerance ----------
 
     @Test fun tolerance_isFiveMinutes_andAReadingWaitsForItsTime() {
