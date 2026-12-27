@@ -2,10 +2,13 @@ package com.aes.gcm
 
 import com.aes.gcm.data.Basis
 import com.aes.gcm.data.Glucose
+import com.aes.gcm.data.LastSensor
 import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.data.ReadingSource
+import com.aes.gcm.data.ReadingStore
 import com.aes.gcm.data.ReadingTime
+import com.aes.gcm.data.SensorNote
 import com.aes.gcm.ottai.OttaiReading
 import com.aes.gcm.ottai.OttaiRecord
 import com.aes.gcm.ottai.OttaiSample
@@ -24,6 +27,8 @@ import com.aes.gcm.ui.coveredText
 import com.aes.gcm.ui.keepNoPicture
 import com.aes.gcm.ui.notices
 import com.aes.gcm.ui.shown
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -393,6 +398,206 @@ class EntryPointsTest {
             start(); for (k in 0..9) { broadcast(100.0 - k, now + ahead); assertEquals("${100 - k}", screen().value); assertEquals("just now", screen().age); pass(min) }
             assertEquals(10, store.rows.size)
         }
+    }
+
+    // ---------- several in a row, dated ahead of the phone's clock ----------
+
+    /** Sends [values] one after another, dated a minute apart, the last one [ahead] later than now. The last to arrive must be on the screen each time. */
+    private fun inARow(what: String, values: List<Double>, ahead: Long, between: Long, send: (Double, Long) -> Unit) {
+        values.forEachIndexed { k, v ->
+            val t = now + ahead - (values.size - 1 - k) * min; send(v, t)
+            assertEquals("$what, reading ${k + 1}", "${v.toInt()}", screen().value); assertEquals(what, ageText(maxOf(0L, now - t)), screen().age)
+            if (between > 0) pass(between)
+        }
+        assertEquals("$what: none is lost", values, store.rows.values.map { it.mgdl })
+        val times = store.rows.keys.toList()
+        if (between < min) assertTrue("$what: a minute apart, as they were taken", times.zipWithNext().all { (a, b) -> b - a - between in (min - 5)..(min + 5) })
+        start(store); assertEquals("$what: after the app is opened again", "${values.last().toInt()}", screen().value)
+        for (k in 1..14) { pass(min); assertEquals("$what, $k minutes later", "${values.last().toInt()}", screen().value) }
+    }
+
+    @Test fun inARow_datedAhead_theReviewersSequence() {
+        start(); broadcast(120.0, now + min); assertEquals("120", screen().value)
+        broadcast(90.0, now + 2 * min); assertEquals("90", screen().value)
+        broadcast(60.0, now + 3 * min); assertEquals("60", screen().value); assertEquals("just now", screen().age)
+        assertEquals(listOf(120.0 to now - 2 * min, 90.0 to now - min, 60.0 to now), store.rows.values.map { it.mgdl to it.timeMs })
+    }
+
+    @Test fun inARow_datedAhead_fallingAndRising_theLastToArriveIsOnTop() {
+        val falling = listOf(120.0, 105.0, 90.0, 75.0, 60.0)
+        for (values in listOf(falling, falling.reversed(), listOf(100.0, 60.0, 100.0, 60.0))) for (between in listOf(0L, 1L, 5_000L, min)) {
+            for (ahead in listOf(0L, min, 3 * min, 5 * min)) { start(); inARow("another app, ahead $ahead, between $between, $values", values, ahead, between) { v, t -> broadcast(v, t) } }
+            for (ahead in listOf(0L, min, 5 * min, 30 * min)) { start(); inARow("sensor, ahead $ahead, between $between, $values", values, ahead, between) { v, t -> sensor(v, t) } }
+            for (ahead in listOf(min, 5 * min)) { start(); inARow("import, ahead $ahead, between $between, $values", values, ahead, between) { v, t -> importer(v to t).whenTheAppOpens() } }
+        }
+    }
+
+    @Test fun inARow_allWithTheSameTime_theLastToArriveIsOnTop() {
+        for (own in listOf(true, false)) for (ahead in listOf(-20_000L, 0L, 2 * min)) {
+            start(); val t = now + ahead
+            for (v in listOf(120.0, 90.0, 60.0, 90.0)) { if (own) sensor(v, t) else broadcast(v, t); assertEquals("sensor $own, $ahead", "${v.toInt()}", screen().value) }
+            assertEquals(4, store.rows.size)
+        }
+    }
+
+    @Test fun inARow_theSameOneAgain_isNotNew() {
+        start(); broadcast(90.0, now + 3 * min); pass(min); broadcast(90.0, now + 2 * min)
+        assertEquals(1, store.rows.size); assertEquals("1 min ago", screen().age)
+    }
+
+    /** Dated 30 minutes ahead, another app's readings are not accepted. What it sent before must not stand there as if nothing had come since. */
+    @Test fun inARow_datedThirtyMinutesAhead_fromAnotherApp_theOldNumberDoesNotStay() {
+        for (values in listOf(listOf(90.0, 75.0, 60.0), listOf(150.0, 180.0, 210.0))) {
+            noon(); start(); broadcast(120.0, now); pass(min)
+            for ((k, v) in values.withIndex()) {
+                broadcast(v, now + 30 * min + k); val top = screen()
+                assertNull(top.value); assertEquals("The last reading that came in is dated later than this phone's clock, so it is not shown. Check the phone's date and time.", top.why)
+                assertEquals(k + 1, ReadingRepository.ahead.value.refused)
+            }
+            assertEquals("still in the chart", listOf(120.0), period(3).used.map { it.mgdl })
+            broadcast(61.0, now); assertEquals("61", screen().value); assertNull(screen().why)
+            sensor(50.0); pass(1); broadcast(200.0, now + 30 * min); assertEquals("the sensor's is not touched", "50", screen().value)
+        }
+    }
+
+    @Test fun anotherAppsClockDriftsAhead_theChartKeepsItsShape() {
+        start(); val from = now
+        for (k in 0 until 200) { broadcast(100.0 + k % 50, now + min + (k % 7) * 1_000L); assertEquals("${100 + k % 50}", screen().value); pass(min) }
+        val t = store.rows.keys.toList(); assertEquals(200, t.size)
+        t.forEachIndexed { k, at -> assertTrue("$k", at == from + k * min) }
+    }
+
+    /** At 5 minutes between the two clocks, the sensor's time and the phone's take turns. */
+    @Test fun sensorAndPhoneFiveMinutesApart_eachNewReadingIsOnTop() {
+        for (off in listOf(-5 * min, 5 * min)) for (shake in listOf(5_000L, 40_000L)) {
+            start(); val x = Sensor(now, now - 5 * 24 * 60 * min + 20_000); now += off
+            for (k in 0 until 60) {
+                assertEquals(1, x.live(4.0 + k * 0.1)); assertEquals("$off $shake $k", Glucose.format((4.0 + k * 0.1).toFloat() * 18.0, Glucose.Unit.MGDL), screen().value)
+                x.goOn(min + if (k % 2 == 0) shake else -shake)
+            }
+        }
+    }
+
+    // ---------- the storage file is lost ----------
+
+    private val CANNOT_TELL = "This app cannot tell whether a sensor is used on this phone, because its records are missing. If there is none, say so below"
+    private val LOST = "Waiting for the sensor. No reading from it is stored on this phone any more"
+
+    /** Opens the app on [p], with the note about the sensor that is really used. */
+    private fun open(p: FakePhone, s: ReadingStore) {
+        if (s is MemoryStore) store = s
+        ReadingRepository.useForTest(s, { now }, { elapsed }, { boot }, SensorNote(p)); p.getDatabasePath("readings.db").writeText("made up")
+    }
+    private fun send(p: FakePhone, mgdl: Double) = ReceiverFrom(null) { now }.onReceive(p, FakeBroadcast(mgdl, now))
+
+    /** The ways a file can be lost. Missing and empty: Android makes a new one. Damaged: it fails at some use, then the same. */
+    private fun lose(p: FakePhone, way: Int, before: MemoryStore) {
+        when (way) {
+            0 -> { p.getDatabasePath("readings.db").delete(); open(p, MemoryStore()) }
+            1 -> { p.getDatabasePath("readings.db").writeText(""); open(p, MemoryStore()) }
+            else -> open(p, damagedStore(before, way - 1))
+        }
+    }
+
+    @Test fun storageLost_sensorUser_anotherAppsNumberOnlyMarked() {
+        for (way in 0..14) for (restart in listOf(false, true)) {
+            val what = "way $way, phone restarted $restart"; val p = FakePhone(); noon(); val s = MemoryStore(); open(p, s); sensor(50.0); pass(min)
+            if (restart) { now += 20_000; elapsed = 20_000; boot++ }
+            lose(p, way, s)
+            assertEquals(what, LOST, screen().stopped); assertNull(what, screen().value)
+            for (k in 1..20) { send(p, 100.0); onlyMarked("$what, $k", "100"); pass(min) }
+            val n = SensorNotification(); assertEquals("$LOST. Starting…", n.text(now))
+            sensor(49.0); assertNull(what, screen().stopped); assertEquals(what, "49", screen().value); assertEquals("From the sensor", screen().source)
+        }
+    }
+
+    @Test fun storageLost_anotherAppOnly_staysFullSize() {
+        for (way in 0..14) for (restart in listOf(false, true)) {
+            val p = FakePhone(); noon(); val s = MemoryStore(); open(p, s); send(p, 90.0); pass(min)
+            if (restart) { now += 20_000; elapsed = 20_000; boot++ }
+            lose(p, way, s)
+            for (k in 1..20) { send(p, 100.0 + k); assertNull("$way $k", screen().stopped); assertEquals("${100 + k}", screen().value); assertEquals("From another app", screen().source); pass(min) }
+        }
+    }
+
+    @Test fun storageLostWhileTheAppRuns_theNewReadingIsKept_andTheMarkIsThere() {
+        for (own in listOf(true, false)) for (at in 1..40) {
+            val p = FakePhone(); noon(); val s = MemoryStore()
+            open(p, s); if (own) sensor(50.0) else send(p, 90.0); pass(16 * min)
+            open(p, damagedStore(s, at)); var done = 0
+            for (k in 1..3) { ReadingRepository.add(Reading(now, 100.0 + k, null, ReadingSource.ANOTHER_APP)) { done++ }; assertEquals("own $own, $at", "${100 + k}", screen().value); assertEquals("$own $at $k", own, screen().stopped != null); pass(min) }
+            assertEquals("told once for each that it is done", 3, done)
+        }
+    }
+
+    @Test fun storageLost_andTheNoteToo_itAsks_andOneTapEndsIt() {
+        for (sign in listOf("settings", "source", "direct", "file")) {
+            val p = FakePhone(); noon()
+            if (sign == "file") p.getDatabasePath("readings.db").writeText("") else p.getSharedPreferences(sign, 0).edit().putString("x", "y").commit()
+            open(p, MemoryStore()); assertEquals(sign, CANNOT_TELL, screen().stopped); assertEquals(LastSensor.Lost.WHETHER_THERE_IS_ONE, ReadingRepository.lastSensor.value!!.lost)
+            send(p, 100.0); onlyMarked(sign, "100"); open(p, store); onlyMarked("$sign, opened again", "100")
+            ReadingRepository.noSensorAnyMore(); assertNull(screen().stopped); assertEquals("From another app", screen().source)
+            open(p, MemoryStore()); send(p, 101.0); assertNull("the answer outlives the file", screen().stopped); assertEquals("101", screen().value)
+            sensor(50.0); pass(16 * min); assertTrue(screen().stopped!!.endsWith("16 minutes ago")); open(p, MemoryStore()); assertEquals(LOST, screen().stopped)
+        }
+    }
+
+    @Test fun storageLost_andTheNoteToo_aSensorThatIsSetUpStillTells() {
+        val p = FakePhone(); p.getSharedPreferences("ottai", 0).edit().putString("current_sensor", "MADEUP000000").commit(); noon()
+        open(p, MemoryStore()); assertEquals(LOST, screen().stopped); send(p, 100.0); onlyMarked("set up", "100")
+    }
+
+    @Test fun halfOfTheNoteLost_theOtherHalfTells() {
+        for (own in listOf(true, false)) for (half in 0..3) {
+            val p = FakePhone(); noon(); open(p, MemoryStore()); if (own) sensor(50.0) else send(p, 90.0)
+            val copy = p.filesDir.resolve("sensor_use.txt"); val prefs = p.getSharedPreferences("sensor_use", 0) as MemoryPrefs
+            when (half) { 0 -> copy.delete(); 1 -> copy.writeText("\u0000"); 2 -> prefs.map.clear(); 3 -> prefs.map["use"] = 7 }
+            open(p, MemoryStore()); assertEquals("$own $half", if (own) LOST else null, screen().stopped)
+            assertEquals("both halves are there again", copy.readText(), prefs.map["use"])
+        }
+    }
+
+    @Test fun storageFromAnOlderVersion_readingsAreKept_andTell() {
+        for (own in listOf(true, false)) {
+            val p = FakePhone(); p.getDatabasePath("readings.db").writeText("older"); noon()
+            open(p, MemoryStore(listOf(Reading(now - 20 * min, 50.0, null, if (own) ReadingSource.SENSOR else ReadingSource.ANOTHER_APP))))
+            send(p, 100.0); assertEquals("100", screen().value); assertEquals(if (own) "No reading from the sensor since 11:40, 20 minutes ago" else null, screen().stopped)
+            assertEquals(2, store.rows.size); open(p, MemoryStore()); assertEquals(if (own) LOST else null, screen().stopped)
+        }
+    }
+
+    @Test fun firstStartAfterInstalling_asksNothing() {
+        val p = FakePhone(); noon(); open(p, MemoryStore()); assertNull(screen().stopped); send(p, 100.0)
+        assertNull(screen().stopped); assertEquals("100", screen().value); assertEquals("From another app", screen().source)
+    }
+
+    // ---------- two breaks of the reviewer that no test had caught ----------
+
+    /** Looks at the screen at the very moment the list of readings changes, not only when all is done. */
+    @Test fun atNoMoment_isAnotherAppsNumberThereWithoutItsMark() {
+        for (lost in listOf(false, true)) {
+            val p = FakePhone(); noon(); open(p, MemoryStore()); sensor(50.0); pass(min); send(p, 100.0)
+            val s = store; var looks = 0
+            // Nothing of this life is left in memory when the app is started anew, so begin from a phone without a sensor.
+            open(FakePhone(), MemoryStore()); assertNull(ReadingRepository.lastSensor.value)
+            now += 16 * min; elapsed += 16 * min
+            s.insert(listOf(Reading(now, 100.0, null, ReadingSource.ANOTHER_APP)))
+            if (lost) s.rows.values.removeAll { it.source == ReadingSource.SENSOR }
+            var without = 0
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+            scope.launch { ReadingRepository.readings.collect { val top = screen(); if (top.value != null) { looks++; if (top.stopped == null) without++ } } }
+            try { open(p, s) } finally { scope.cancel() }
+            assertTrue("the test did look", looks > 0); assertEquals("without its mark for a moment", 0, without); assertEquals("100", screen().value)
+        }
+    }
+
+    @Test fun clockSetBack_doesNotSayThatTheLastReadingIsInTheChart() {
+        for (closed in listOf(false, true)) for (back in listOf(10 * min, 25 * min)) {
+            noon(); start(); broadcast(90.0, now); pass(30 * min); now -= back; if (closed) start(store) else ReadingRepository.checkClock()
+            assertTrue("dated earlier than now, so only the changed clock tells", store.rows.lastKey() < now)
+            assertNull(screen().value); assertTrue(screen().why!!.endsWith("The next reading will show here."))
+        }
+        noon(); start(); broadcast(90.0, now); restartPhone(offFor = 5 * min); assertTrue(screen().why!!.endsWith("in the chart below."))
     }
 
     // ---------- the phone is restarted, the switch is off, and another app is quicker than the sensor ----------

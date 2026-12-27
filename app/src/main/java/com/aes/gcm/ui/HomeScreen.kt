@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.aes.gcm.data.Glucose
+import com.aes.gcm.data.LastSensor
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.data.ReadingTime
@@ -157,7 +158,7 @@ fun HomeScreen() {
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
             NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack, onHide = ReadingRepository::hideWronglyDated)
-            if (top.stopped != null) NoSensorCard(onConfirm = ReadingRepository::noSensorAnyMore)
+            if (top.stopped != null) NoSensorCard(lastSensor?.lost == LastSensor.Lost.WHETHER_THERE_IS_ONE, onConfirm = ReadingRepository::noSensorAnyMore)
             TirCard(readings, now)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
@@ -188,11 +189,11 @@ fun HomeScreen() {
 
 /** For someone who has stopped using a sensor on this phone for good. Two taps, so it is not done by accident. */
 @Composable
-private fun NoSensorCard(onConfirm: () -> Unit) {
+private fun NoSensorCard(cannotTell: Boolean, onConfirm: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     WhiteCard {
         if (!asking) {
-            TextButton(onClick = { asking = true }) { Text("I no longer use a sensor on this phone", fontSize = 15.sp) }
+            TextButton(onClick = { asking = true }) { Text(if (cannotTell) "I do not use a sensor on this phone" else "I no longer use a sensor on this phone", fontSize = 15.sp) }
         } else {
             Text(
                 "The red message will go away. If you do still use a sensor, you will not be told that it has stopped. " +

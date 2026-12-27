@@ -36,6 +36,12 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
             rows.remove(r.timeMs); doubtful -= to; rows[to] = r.copy(timeMs = to)
         }
     }
+    override fun moveBack(timesMs: List<Long>, byMs: Long) {
+        for (t in timesMs.sorted()) {
+            val r = rows.remove(t) ?: continue; var to = t - byMs; while (to in rows) to--
+            rows[to] = r.copy(timeMs = to); if (doubtful.remove(t)) doubtful += to else doubtful -= to
+        }
+    }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
     override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
     override fun startOfNthNewestDay(n: Int, limitMs: Long) = rows.keys.filter { it <= limitMs }.map { it / 86_400_000L }.distinct().sortedDescending().getOrNull(n - 1)?.times(86_400_000L)
@@ -79,6 +85,7 @@ internal class FakePhone : ContextWrapper(null) {
     private val dir: File = Files.createTempDirectory("gcm-test").toFile().apply { deleteOnExit() }
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs.getOrPut(name) { MemoryPrefs() }
     override fun getFilesDir(): File = dir
+    override fun getDatabasePath(name: String): File = File(dir, name)
     override fun getApplicationContext(): Context = this
 }
 
@@ -97,4 +104,17 @@ internal class FakeBroadcast(private val mgdl: Double, private val time: Long, p
 internal class ReceiverFrom(private val sender: String?, private val clock: () -> Long) : XdripBroadcastReceiver() {
     override fun nowMs() = clock()
     override fun senderNamedByAndroid() = sender
+}
+
+/**
+ * Storage whose file turns out to be damaged at the [atCall]th use. As Android does, it is then deleted: that use
+ * fails, and what follows works on an empty file.
+ */
+internal fun damagedStore(first: ReadingStore, atCall: Int): ReadingStore {
+    var inner = first
+    var calls = 0
+    return java.lang.reflect.Proxy.newProxyInstance(ReadingStore::class.java.classLoader, arrayOf(ReadingStore::class.java)) { _, method, args ->
+        if (++calls == atCall) { inner = MemoryStore(); throw android.database.SQLException("made-up damage") }
+        method.invoke(inner, *(args ?: emptyArray()))
+    } as ReadingStore
 }

@@ -1,8 +1,10 @@
 package com.aes.gcm.data
 
 import android.content.Context
+import android.database.SQLException
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +25,8 @@ object ReadingRepository {
     private const val SPARE_DAYS = 7
     /** Two readings closer than this are the same reading arriving twice (e.g. broadcast + history). */
     private val SAME_READING_MS = TimeUnit.SECONDS.toMillis(30)
+    /** One app may round where another does not. */
+    private const val SAME_VALUE_MGDL = 0.5
 
     /** What was kept off the screen because its time is later than the phone's clock. */
     data class Ahead(
@@ -44,6 +48,7 @@ object ReadingRepository {
     }
 
     private var store: ReadingStore? = null
+    private var note: SensorNote? = null
     private var clock: () -> Long = System::currentTimeMillis
     private var elapsed: () -> Long = SystemClock::elapsedRealtime
     private var io: (() -> Unit) -> Unit = Executors.newSingleThreadExecutor().let { ex -> { job -> ex.execute(job) } }
@@ -81,14 +86,16 @@ object ReadingRepository {
         if (store != null) return
         val app = context.applicationContext
         boot = { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0) }
+        note = SensorNote(app)
         open(ReadingDb(app))
     }
 
     /** For the tests: the same repository on storage in memory, with a clock they can set. */
-    internal fun useForTest(store: ReadingStore, clock: () -> Long, elapsed: () -> Long, boot: () -> Int = { 1 }) {
+    internal fun useForTest(store: ReadingStore, clock: () -> Long, elapsed: () -> Long, boot: () -> Int = { 1 }, note: SensorNote? = null) {
         this.clock = clock
         this.elapsed = elapsed
         this.boot = boot
+        this.note = note
         io = { it() }
         refusedTimes.clear()
         look = null
@@ -98,7 +105,23 @@ object ReadingRepository {
 
     private fun open(s: ReadingStore) {
         store = s
-        io { load(s) }
+        inStore(s) { load(s) }
+    }
+
+    /**
+     * Does [job] on the background thread. When Android finds the storage file damaged, it deletes it and the job
+     * fails. The storage is empty then, and works: so everything is gone through again, and the job done once more.
+     */
+    private fun inStore(s: ReadingStore, onDone: () -> Unit = {}, job: () -> Unit) = io {
+        try {
+            job()
+        } catch (e: SQLException) {
+            Log.w("GcmReadings", "storage failed, trying once more: ${e.javaClass.simpleName}")
+            load(s)
+            job()
+        } finally {
+            onDone()
+        }
     }
 
     /**
@@ -117,6 +140,7 @@ object ReadingRepository {
      */
     private fun load(s: ReadingStore) {
         val now = clock()
+        cameIn.clear()
         val was = look ?: s.lastLook()
         val sameStart = was != null && was.boot == boot() && was.elapsedMs <= elapsed()
         val backBy = if (was != null && sameStart) ReadingTime.setBackBy(was.clockMs, was.elapsedMs, now, elapsed()) else 0L
@@ -172,11 +196,16 @@ object ReadingRepository {
     private fun publishLastSensor(s: ReadingStore, now: Long) {
         val l = look
         val any = s.newestSensor(now, sureOnly = false)
+        val anySensor = any != null || s.sensorLaterThan(now).isNotEmpty()
+        val use = note?.settle(anySensor, s.newestUpTo(Long.MAX_VALUE) != null, l?.noSensor == true)
         val sure = s.newestSensor(now, sureOnly = true)
         _lastSensor.value = when {
             l == null || l.noSensor -> null
             sure != null && (!l.changed || sure >= l.fromMs) -> LastSensor(sure, beforeRestart = sure < l.fromMs)
-            any != null || s.sensorLaterThan(now).isNotEmpty() -> LastSensor(now, timeIsSure = false)
+            anySensor -> LastSensor(now, timeIsSure = false)
+            // The readings do not tell. Then the note does, see [SensorNote].
+            use == SensorUse.SENSOR -> LastSensor(0L, lost = LastSensor.Lost.ITS_READINGS)
+            use == SensorUse.CANNOT_TELL -> LastSensor(0L, lost = LastSensor.Lost.WHETHER_THERE_IS_ONE)
             else -> null
         }
     }
@@ -187,7 +216,7 @@ object ReadingRepository {
      */
     fun noSensorAnyMore() {
         val s = store ?: return
-        io {
+        inStore(s) {
             look?.let { note(s, it.copy(noSensor = true)) }
             publishLastSensor(s, clock())
         }
@@ -207,7 +236,7 @@ object ReadingRepository {
     /** Looks at the clock again. Call it now and then while the screen is open. */
     fun checkClock() {
         val s = store ?: return
-        io { if (clockMoved()) load(s) else publishAhead(s, clock()) }
+        inStore(s) { if (clockMoved()) load(s) else publishAhead(s, clock()) }
     }
 
     /**
@@ -216,7 +245,7 @@ object ReadingRepository {
      */
     fun putBack() {
         val s = store ?: return
-        io {
+        inStore(s) {
             val now = clock()
             s.markDoubtful(s.setAside().map { it.reading.timeMs }.filter { it <= now })
             s.putBack(now)
@@ -224,12 +253,16 @@ object ReadingRepository {
         }
     }
 
-    /** Counts readings that a source left out itself because they are later than now. */
-    fun noteRefused(timesMs: List<Long>) {
+    /**
+     * Counts readings that a source left out itself because they are later than now. [justCame]: another app has just
+     * sent it as its newest. What came from other apps before is then not the newest any more, and stops counting.
+     */
+    fun noteRefused(timesMs: List<Long>, justCame: Boolean = false) {
         val s = store ?: return
         if (timesMs.isEmpty()) return
-        io {
+        inStore(s) {
             refusedTimes += timesMs
+            if (justCame) othersNoLongerCount(s, clock())
             publishAhead(s, clock())
         }
     }
@@ -248,7 +281,7 @@ object ReadingRepository {
      */
     fun hideWronglyDated() {
         val s = store ?: return
-        io {
+        inStore(s) {
             val a = _ahead.value
             s.hideNotice(a.list.map { it.reading.timeMs } + a.waitingList.map { it.timeMs })
             publishAhead(s, clock())
@@ -258,7 +291,7 @@ object ReadingRepository {
     /** Notes how far the phone's clock and the sensor's own time disagree: [offMs] below 0 means the phone is behind. */
     fun noteClockOff(offMs: Long) {
         val s = store ?: return
-        io {
+        inStore(s) {
             clockOffMs = offMs
             publishAhead(s, clock())
         }
@@ -276,32 +309,30 @@ object ReadingRepository {
             onDone()
             return
         }
-        io {
-            try {
-                if (clockMoved()) load(s)
-                val now = clock()
-                val (sensor, rest) = incoming.partition { it.source == ReadingSource.SENSOR }
-                val (late, others) = rest.partition { ReadingTime.isAhead(it.timeMs, now) }
-                val taken = ReadingTime.notLaterThan(now, sensor) + others.groupBy { it.source }.flatMap { (_, l) -> dated(l, now) }
-                reachBackTo(s, taken)
-                if (sensor.isNotEmpty() && look?.noSensor == true) note(s, look!!.copy(noSensor = false))
-                val before = inWindow(s, now)
-                var merged = merge(before, taken, now - WINDOW_MS, now, _currentFrom.value)
-                val old = identitySet(before)
-                val kept = identitySet(merged)
-                val replaced = before.filter { it !in kept && it.timeMs >= now - WINDOW_MS }
-                if (replaced.isNotEmpty()) s.delete(replaced.map { it.timeMs })
-                merged = onFreeTimes(merged, old, s)
-                val fresh = merged.filter { it !in old }
-                if (fresh.isNotEmpty()) s.insert(fresh)
-                _readings.value = merged.filter { it.timeMs <= now }
-                if (sensor.isNotEmpty()) publishLastSensor(s, now)
-                if (late.isNotEmpty()) {
-                    refusedTimes += late.map { it.timeMs }
-                    publishAhead(s, now)
-                }
-            } finally {
-                onDone()
+        inStore(s, onDone) {
+            if (clockMoved()) load(s)
+            val now = clock()
+            val (sensor, rest) = incoming.partition { it.source == ReadingSource.SENSOR }
+            val (late, others) = rest.partition { ReadingTime.isAhead(it.timeMs, now) }
+            val taken = inOrder(s, sensor, now) + others.groupBy { it.source }.flatMap { (_, l) -> dated(s, l, now) }
+            reachBackTo(s, taken)
+            if (sensor.isNotEmpty() && look?.noSensor == true) note(s, look!!.copy(noSensor = false))
+            makeRoom(s, taken)
+            val before = inWindow(s, now)
+            var merged = merge(before, taken, now - WINDOW_MS, now, _currentFrom.value)
+            val old = identitySet(before)
+            val kept = identitySet(merged)
+            val replaced = before.filter { it !in kept && it.timeMs >= now - WINDOW_MS }
+            if (replaced.isNotEmpty()) s.delete(replaced.map { it.timeMs })
+            merged = onFreeTimes(merged, old, s)
+            val fresh = merged.filter { it !in old }
+            if (fresh.isNotEmpty()) s.insert(fresh)
+            _readings.value = merged.filter { it.timeMs <= now }
+            if (sensor.isNotEmpty()) publishLastSensor(s, now)
+            if (late.isNotEmpty()) {
+                if (late.any { it.source == ReadingSource.ANOTHER_APP }) othersNoLongerCount(s, now)
+                refusedTimes += late.map { it.timeMs }
+                publishAhead(s, now)
             }
         }
     }
@@ -313,12 +344,55 @@ object ReadingRepository {
      * After a clock was set back, or a restart of the phone, the other app may still hold readings dated by the clock
      * as it was. An imported one from that time, or any that is later than now, is kept for the chart only.
      */
-    private fun dated(readings: List<Reading>, now: Long): List<Reading> {
+    private fun dated(s: ReadingStore, readings: List<Reading>, now: Long): List<Reading> {
         val until = look?.untilMs ?: 0L
         val (old, sound) = readings.partition {
             it.timeMs <= until && (it.timeMs > now + ReadingTime.JITTER_MS || it.source != ReadingSource.ANOTHER_APP && it.timeMs > now - Glucose.STALE_MS)
         }
-        return old.map { it.copy(doubtfulTime = true) } + ReadingTime.notLaterThan(now, sound)
+        return old.map { it.copy(doubtfulTime = true) } + inOrder(s, sound, now)
+    }
+
+    /** The date and value of the reading that came in last from a source, as the source gave them. */
+    private val cameIn = HashMap<String, Reading>()
+
+    /**
+     * Dates [incoming], all from one source, no later than now, and keeps the newest on top of what that source gave
+     * before. Several in a row, dated ahead of the clock, would otherwise all be dated now. When a source says that
+     * two readings are a minute apart, they stay a minute apart: the earlier ones move back as far as that needs.
+     */
+    private fun inOrder(s: ReadingStore, incoming: List<Reading>, now: Long): List<Reading> {
+        val time = incoming.maxOfOrNull { it.timeMs } ?: return incoming
+        val newest = incoming.last { it.timeMs == time }
+        val last = cameIn[newest.source]
+        // The very same one again. Its date is no reason to show it as new.
+        if (incoming.size == 1 && last != null && last.timeMs == time && last.mgdl == newest.mgdl) return emptyList()
+        if (last == null || time >= last.timeMs) cameIn[newest.source] = newest
+        if (last != null && time > last.timeMs) {
+            val before = s.since(now - Glucose.STALE_MS - ReadingTime.TOLERANCE_MS).filter { it.source == newest.source && !it.doubtfulTime && it.timeMs <= now }
+            val previous = before.maxOfOrNull { it.timeMs } ?: 0L
+            val over = previous + (time - last.timeMs) - minOf(time, now)
+            // Only when they came in a row. Readings that arrive at their usual pace keep the time they arrived.
+            if (over > 0L && minOf(time, now) - previous < SAME_READING_MS) s.moveBack(before.map { it.timeMs }, over)
+        }
+        return ReadingTime.notLaterThan(now, incoming)
+    }
+
+    /** Storage holds one reading for each millisecond. The last to come in keeps its own, those that are there move back by one. */
+    private fun makeRoom(s: ReadingStore, taken: List<Reading>) {
+        val time = taken.filter { !it.doubtfulTime }.maxOfOrNull { it.timeMs } ?: return
+        val newest = taken.last { it.timeMs == time && !it.doubtfulTime }
+        val stored = s.since(time - SAME_READING_MS).filter { it.timeMs <= time }
+        val there = stored.firstOrNull { it.timeMs == time } ?: return
+        if (newest.source != ReadingSource.SENSOR && stored.any { it.source == ReadingSource.SENSOR && !it.doubtfulTime }) return
+        if (there.source == newest.source && there.mgdl == newest.mgdl && !there.doubtfulTime) return
+        val times = stored.mapTo(HashSet()) { it.timeMs }
+        s.moveBack(generateSequence(time) { it - 1 }.takeWhile { it in times }.toList(), 1L)
+    }
+
+    /** They stay in the chart. The sensor's are not touched. */
+    private fun othersNoLongerCount(s: ReadingStore, now: Long) {
+        s.markDoubtful(s.since(now - Glucose.STALE_MS).filter { it.source != ReadingSource.SENSOR && it.timeMs <= now }.map { it.timeMs })
+        _readings.value = inWindow(s, now)
     }
 
     /**
@@ -371,11 +445,17 @@ object ReadingRepository {
                 kotlin.math.abs(it.timeMs - r.timeMs) < SAME_READING_MS && (r.doubtfulTime || !it.doubtfulTime && (it.timeMs >= fromMs || r.timeMs < fromMs))
             }
             if (r.source != ReadingSource.SENSOR) {
-                if (near.isNotEmpty()) continue
-            } else if (near.any { it.source == ReadingSource.SENSOR && it.mgdl == r.mgdl }) {
-                continue
+                // What an app has just sent is newer than what is there from other apps, when it is later and says something else.
+                val last = near.maxByOrNull { it.timeMs }
+                val news = r.source == ReadingSource.ANOTHER_APP && !r.doubtfulTime && near.none { it.source == ReadingSource.SENSOR } &&
+                    last != null && last.timeMs < r.timeMs && kotlin.math.abs(last.mgdl - r.mgdl) > SAME_VALUE_MGDL
+                if (last != null && !news) continue
+            } else {
+                val same = near.filter { it.source == ReadingSource.SENSOR }
+                val last = same.maxByOrNull { it.timeMs }
+                if (same.any { it.mgdl == r.mgdl } && !(last!!.timeMs < r.timeMs && last.mgdl != r.mgdl)) continue
             }
-            out.removeAll { n -> n.source != ReadingSource.SENSOR && near.any { it === n } }
+            if (r.source == ReadingSource.SENSOR) out.removeAll { n -> n.source != ReadingSource.SENSOR && near.any { it === n } }
             out += r
         }
         out.sortBy { it.timeMs }

@@ -50,6 +50,19 @@ A refused app that Android names appears with an **Allow** button. The check use
 - After a clock set back by more than 5 minutes, the time of the last reading cannot be told. Then it says "No reading from the sensor since this phone's clock was changed".
 - There is no sound and no alarm. The notification looks at the time each minute, and when the screen goes on. While the phone sleeps it can be late.
 
+**When the stored readings are lost.** Android deletes a storage file that it finds damaged, and starts an empty one. Whether this phone has a sensor is therefore noted apart from the readings, twice: in the app's settings and in a small file (`SensorNote`). The signs are asked in this order:
+
+| Sign | The app takes it that |
+|---|---|
+| The user said that no sensor is used | There is none |
+| Readings from a sensor are stored | There is one |
+| The note. If its two halves differ, the one that warns wins | As noted |
+| A sensor is set up on this phone | There is one |
+| Readings from other apps are stored, or the app was never used before | There is none |
+| Nothing is left, but the app was used before | **It cannot tell, and acts as if there is one** |
+
+With a sensor whose readings are gone, the top says "Waiting for the sensor. No reading from it is stored on this phone any more". When the app cannot tell, it says so, and the button below reads "I do not use a sensor on this phone". In both, another app's number shows only in the white box. **"Clear storage" in Android's settings removes everything, the note too: the app then starts as if newly installed.**
+
 **"I no longer use a sensor on this phone"** is a button under the message. After a second tap the message goes. It never goes by itself. The next reading from a sensor brings the rule back.
 
 **The time the screen works with.** The screen keeps no time of its own. It reads the clock each time it is worked out: every 2 seconds in front, and at once when the app comes to the front, the phone wakes or is unlocked, or the clock is changed. The last check is in the drawing: a picture worked out for a time over 5 seconds ago is not drawn, only dashes (`ScreenTime`). This covers the number, the chart and Time in Range, on the phone and on Windows.
@@ -82,11 +95,15 @@ This rule (`ReadingTime`) is for another app and for imports. **It never applies
 
 **The notice can be hidden, the readings stay.** "Hide the notice, keep the readings" takes away the notices about stored readings that are dated later than the clock, from other apps and from the sensor. The list of them stays on the screen. It is remembered on the phone, and one more such reading brings the notice back. The notices that the clock and the sensor disagree, and that new readings are not accepted, cannot be hidden.
 
-When a sensor reading and one from another source are less than 30 seconds apart, the sensor's is kept.
+**Several in a row.** The last one to arrive is on top. If they arrive faster than they are dated, the earlier ones move back, so that they stay as far apart as their source says. The very same reading again is not new. This goes for the sensor too.
+
+**When another app sends a reading that is dated too late to accept,** what other apps sent before no longer counts as current, because something newer exists. It stays in the chart. The screen shows dashes and says why. The sensor's number is not touched.
+
+When a sensor reading and one from another source are less than 30 seconds apart, the sensor's is kept. Between other sources, a broadcast that is later and differs by more than 0.5 mg/dL is kept beside the first.
 
 ## 5. The sensor and a wrong phone clock
 
-**Where a sensor reading's time comes from.** The sensor counts its own running time. Added to its start time, that gives the sensor's time. A live reading uses it when it is within 5 minutes of the phone's clock, and the phone's clock otherwise. It is never dated later than now, because it was taken by now. Older records from the sensor's memory are dated back from the live one.
+**Where a sensor reading's time comes from.** The sensor counts its own running time. Added to its start time, that gives the sensor's time. A live reading uses it when it is within 5 minutes of the phone's clock, and the phone's clock otherwise. At that limit the two can take turns: a new live reading that would be dated before the last one is dated now. It is never dated later than now, because it was taken by now. Older records from the sensor's memory are dated back from the live one.
 
 | Clock | What happens |
 |---|---|
@@ -110,8 +127,8 @@ When a sensor reading and one from another source are less than 30 seconds apart
 - With the switch off, a made-up reading dated **now** is still accepted. It is the main number only when the sensor has no fresh reading, and then it says "From another app" or "Imported". In a period with sensor readings it is in no figure.
 - If the clock was right and is set back to a wrong time, the last readings move to that wrong time too, by 5 minutes at most.
 - The Windows app sees only the dates it gets. If the phone's clock was set back, JugglucoNG may give it older readings with later dates.
+- With the switch off, any app can send a reading dated far ahead and so turn another app's number into dashes. It cannot do that to the sensor's.
 - An allowed app can send anything.
-- Two readings from other sources, less than 30 seconds apart: the first one stays.
 - Sensor readings taken while the clock was wrong keep the wrong time, so for that stretch the chart is out by as much.
 - A record from the sensor's memory that comes before the first live reading of a sensor whose start is unknown has no time and cannot be stored. The app asks for the memory only after a live reading.
 - The list of readings set aside has no way to delete them.

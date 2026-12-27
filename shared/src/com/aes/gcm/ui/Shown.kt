@@ -57,11 +57,16 @@ fun shown(
         age = newest?.let { (if (other) "${clockTime(it.timeMs, nowMs)}, " else "") + ageText(nowMs - it.timeMs) },
         source = newest?.let { ReadingSource.label(it.source) + if (other) ". Not checked against the sensor." else "" },
         stopped = stopped,
-        why = if (newest != null || fromMs == 0L) null else
+        why = if (now != null) null else if (fromMs == 0L) laterThanTheClock(readings, nowMs) else if (newest != null) null else
             "The phone was restarted or its clock was changed, so the age of the last reading is not certain. The next reading will show here." +
                 if (lastIsInReadings) whereTheLastIs(readings, nowMs) else "",
     )
 }
+
+/** Another app sent a reading that is dated too late to accept, and what it sent before no longer counts. */
+private fun laterThanTheClock(readings: List<Reading>, nowMs: Long): String? =
+    if (readings.none { it.doubtfulTime && nowMs - it.timeMs in 0..Glucose.STALE_MS }) null
+    else "The last reading that came in is dated later than this phone's clock, so it is not shown. Check the phone's date and time."
 
 private fun whereTheLastIs(readings: List<Reading>, nowMs: Long): String {
     val last = readings.filter { it.timeMs <= nowMs }.maxOfOrNull { it.timeMs } ?: return ""
@@ -81,6 +86,9 @@ fun coveredText(used: List<Reading>, nowMs: Long): String? = Glucose.coveredPerc
  */
 fun sensorStopped(last: LastSensor?, nowMs: Long): String? = when {
     last == null -> null
+    last.lost == LastSensor.Lost.ITS_READINGS -> "Waiting for the sensor. No reading from it is stored on this phone any more"
+    last.lost == LastSensor.Lost.WHETHER_THERE_IS_ONE ->
+        "This app cannot tell whether a sensor is used on this phone, because its records are missing. If there is none, say so below"
     !last.timeIsSure -> "No reading from the sensor since this phone's clock was changed"
     nowMs - last.timeMs <= Glucose.STALE_MS -> if (last.beforeRestart) "Waiting for the sensor since the phone was restarted" else null
     else -> "No reading from the sensor since ${clockTime(last.timeMs, nowMs)}, ${longAge(nowMs - last.timeMs)} ago"

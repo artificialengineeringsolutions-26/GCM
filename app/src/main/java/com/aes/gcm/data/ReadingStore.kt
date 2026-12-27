@@ -29,6 +29,8 @@ internal interface ReadingStore {
 
     /** Dates the readings from [fromMs] on earlier by [byMs]. None is lost: one that would meet another moves on by a millisecond. Not those marked doubtful. */
     fun moveBack(fromMs: Long, byMs: Long)
+    /** The same for the readings at [timesMs]. One that would meet another goes to the free millisecond before it. What is doubtful stays so. */
+    fun moveBack(timesMs: List<Long>, byMs: Long)
     fun deleteOlderThan(cutoffMs: Long)
 
     /** The newest stored time that is not later than [limitMs]. */

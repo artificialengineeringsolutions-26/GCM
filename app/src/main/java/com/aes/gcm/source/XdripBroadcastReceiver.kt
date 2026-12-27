@@ -45,7 +45,7 @@ open class XdripBroadcastReceiver : BroadcastReceiver() {
         val time = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
         if (ReadingTime.isAhead(time, now)) {
             // Nothing else in the message is used either. The screen tells the user.
-            ReadingRepository.noteRefused(listOf(time))
+            ReadingRepository.noteRefused(listOf(time), justCame = true)
             Log.i(TAG, "reading refused: later than the clock")
             return
         }

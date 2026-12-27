@@ -7,15 +7,17 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /** Small SQLite store for readings. Time is the primary key, so re-imports don't duplicate. */
 internal class ReadingDb(context: Context) :
-    SQLiteOpenHelper(context, "readings.db", null, 1), ReadingStore {
+    SQLiteOpenHelper(context, FILE, null, 1), ReadingStore {
 
-    private companion object {
-        const val DAY_MS = 86_400_000L
+    internal companion object {
+        const val FILE = "readings.db"
+        private const val DAY_MS = 86_400_000L
     }
 
     // Added without a new version number, so that an older build can still open the file.
     override fun onOpen(db: SQLiteDatabase) {
         if (!db.isReadOnly) {
+            onCreate(db) // also for a file that was damaged in such a way that only this table is gone
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS set_aside (" +
                     "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '', clock_ms INTEGER NOT NULL DEFAULT 0)"
@@ -34,7 +36,7 @@ internal class ReadingDb(context: Context) :
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
-            "CREATE TABLE readings (" +
+            "CREATE TABLE IF NOT EXISTS readings (" +
                 "time_ms INTEGER PRIMARY KEY, " +
                 "mgdl REAL NOT NULL, " +
                 "trend TEXT, " +
@@ -110,6 +112,16 @@ internal class ReadingDb(context: Context) :
             var to = t - byMs
             while (db.rawQuery("SELECT 1 FROM readings WHERE time_ms = ?", arrayOf(to.toString())).use { it.moveToFirst() }) to++
             db.execSQL("DELETE FROM doubtful WHERE time_ms = ?", arrayOf<Any>(to))
+            db.execSQL("UPDATE readings SET time_ms = ? WHERE time_ms = ?", arrayOf<Any>(to, t))
+        }
+    }
+
+    override fun moveBack(timesMs: List<Long>, byMs: Long) = inOneStep { db ->
+        for (t in timesMs.sorted()) {
+            var to = t - byMs
+            while (db.rawQuery("SELECT 1 FROM readings WHERE time_ms = ?", arrayOf(to.toString())).use { it.moveToFirst() }) to--
+            db.execSQL("DELETE FROM doubtful WHERE time_ms = ?", arrayOf<Any>(to))
+            db.execSQL("UPDATE doubtful SET time_ms = ? WHERE time_ms = ?", arrayOf<Any>(to, t))
             db.execSQL("UPDATE readings SET time_ms = ? WHERE time_ms = ?", arrayOf<Any>(to, t))
         }
     }

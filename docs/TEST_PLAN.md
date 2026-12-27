@@ -64,6 +64,10 @@ screen draws from.
 | B-21 | On a phone with Android 13 or later, and on one with 8 to 12: leave the app with a number on it, open the list of recent apps, now and 20 minutes later. No number on the card. Then open the app from there and film the first second | By hand | Hand |
 | B-22 | The notice about wrongly dated readings can be hidden, stays hidden, comes back for one more; nothing is deleted | `EntryPointsTest.wronglyDated_*` | Have (new) |
 | B-23 | Time in Range says how much of the day its readings cover | `EntryPointsTest.timeInRange_*`, `covered_*` | Have (new) |
+| B-24 | The storage file is missing, empty, damaged at any use, or from an older version, for a sensor user and for a user of another app only; the note lost too, or half of it | `EntryPointsTest.storage*`, `halfOfTheNote*`, `firstStart*` | Have (new) |
+| B-25 | Readings in a row, falling and rising, dated up to 5 minutes ahead (sensor: 30): the last to arrive is on top, none is lost. From another app 30 minutes ahead: not accepted, and the old number goes | `EntryPointsTest.inARow_*`, `anotherAppsClock*`, `sensorAndPhone*` | Have (new) |
+| B-26 | At no moment while the readings are loaded is another app's number there without its mark; after a clock change the text does not point to the chart | `EntryPointsTest.atNoMoment_*`, `clockSetBack_doesNotSay*` | Have (new) |
+| B-27 | On a phone: replace `readings.db` in a debug build by an empty and by a damaged file, and open the app | By hand | Hand |
 | B-18 | On a phone: leave the app open, stop the sensor, let the phone sleep 20 minutes and overnight, wake it, and film the first second | By hand | Hand |
 | B-14 | How the stopped state looks: the red words, the grey header, the white box, large system text; the notification after a night asleep | By hand on a phone with a live sensor | Hand |
 | B-7 | The source switch at the real receiver and import, also when its setting is lost or damaged | `EntryPointsTest`, `SourceCheckTest` | Have (new) |
