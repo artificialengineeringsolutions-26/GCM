@@ -469,7 +469,7 @@ class EntryPointsTest {
 
     /** At 5 minutes between the two clocks, the sensor's time and the phone's take turns. */
     @Test fun sensorAndPhoneFiveMinutesApart_eachNewReadingIsOnTop() {
-        for (off in listOf(-5 * min, 5 * min)) for (shake in listOf(5_000L, 40_000L)) {
+        for (off in listOf(-5 * min, 5 * min, 4 * min + 30_000, 4 * min + 45_000)) for (shake in listOf(5_000L, 40_000L)) {
             start(); val x = Sensor(now, now - 5 * 24 * 60 * min + 20_000); now += off
             for (k in 0 until 60) {
                 assertEquals(1, x.live(4.0 + k * 0.1)); assertEquals("$off $shake $k", Glucose.format((4.0 + k * 0.1).toFloat() * 18.0, Glucose.Unit.MGDL), screen().value)
