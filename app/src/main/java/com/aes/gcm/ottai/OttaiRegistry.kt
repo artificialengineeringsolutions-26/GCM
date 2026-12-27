@@ -8,6 +8,7 @@ package com.aes.gcm.ottai
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.aes.gcm.data.ReadingRepository
 import java.security.SecureRandom
 
 /**
@@ -178,8 +179,15 @@ object OttaiRegistry {
 
     /** The sensor GCM Reader reads: canonical 12-hex id and the Android BLE address. */
     fun saveCurrentSensor(c: Context, sensorId: String?, address: String?) {
-        prefs(c).edit().putString("current_sensor", sensorId).putString("current_address", address).apply()
+        val sets = sensorSetUps(c) + if (sensorId.isNullOrBlank()) 0 else 1
+        prefs(c).edit().putString("current_sensor", sensorId).putString("current_address", address).putInt("sensor_set_ups", sets).apply()
+        // From now on this phone has a sensor, before its first reading too.
+        ReadingRepository.sensorWasSetUp()
     }
+
+    /** How many times a sensor was set up on this phone. Older versions did not count: then 1 when there is one. */
+    fun sensorSetUps(c: Context): Int =
+        maxOf(runCatching { prefs(c).getInt("sensor_set_ups", 0) }.getOrDefault(0), if (runCatching { loadCurrentSensorId(c) }.getOrNull() == null) 0 else 1)
     fun loadCurrentSensorId(c: Context): String? = prefs(c).getString("current_sensor", null)?.takeIf { it.isNotBlank() }
     fun loadCurrentAddress(c: Context): String? = prefs(c).getString("current_address", null)?.takeIf { it.isNotBlank() }
 }

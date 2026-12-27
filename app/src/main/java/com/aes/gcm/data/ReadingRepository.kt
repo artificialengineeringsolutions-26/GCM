@@ -200,12 +200,15 @@ object ReadingRepository {
         val use = note?.settle(anySensor, s.newestUpTo(Long.MAX_VALUE) != null, l?.noSensor == true)
         val sure = s.newestSensor(now, sureOnly = true)
         _lastSensor.value = when {
-            l == null || l.noSensor -> null
+            l == null || use == null && l.noSensor || use == SensorUse.SAID_NONE || use == SensorUse.NONE -> null
             sure != null && (!l.changed || sure >= l.fromMs) -> LastSensor(sure, beforeRestart = sure < l.fromMs)
             anySensor -> LastSensor(now, timeIsSure = false)
             // The readings do not tell. Then the note does, see [SensorNote].
             use == SensorUse.SENSOR -> LastSensor(0L, lost = LastSensor.Lost.ITS_READINGS)
+            use == SensorUse.SET_UP -> LastSensor(0L, lost = LastSensor.Lost.NONE_YET)
+            use == SensorUse.NOT_SURE -> LastSensor(0L, lost = LastSensor.Lost.USER_NOT_SURE)
             use == SensorUse.CANNOT_TELL -> LastSensor(0L, lost = LastSensor.Lost.WHETHER_THERE_IS_ONE)
+            use == SensorUse.NOT_ASKED -> LastSensor(0L, lost = LastSensor.Lost.USER_NOT_ASKED)
             else -> null
         }
     }
@@ -217,9 +220,26 @@ object ReadingRepository {
     fun noSensorAnyMore() {
         val s = store ?: return
         inStore(s) {
+            note?.write(SensorUse.SAID_NONE)
             look?.let { note(s, it.copy(noSensor = true)) }
             publishLastSensor(s, clock())
         }
+    }
+
+    /** The answer to "Does this phone read a glucose sensor directly?". True for yes, null for not sure. */
+    fun readsSensor(yes: Boolean?) {
+        val s = store ?: return
+        if (yes == false) return noSensorAnyMore()
+        inStore(s) {
+            note?.write(if (yes == true) SensorUse.SET_UP else SensorUse.NOT_SURE)
+            publishLastSensor(s, clock())
+        }
+    }
+
+    /** A sensor was set up on this phone. It counts at once, not only from its first reading. */
+    fun sensorWasSetUp() {
+        val s = store ?: return
+        inStore(s) { publishLastSensor(s, clock()) }
     }
 
     /**
@@ -316,6 +336,7 @@ object ReadingRepository {
             val (late, others) = rest.partition { ReadingTime.isAhead(it.timeMs, now) }
             val taken = inOrder(s, sensor, now) + others.groupBy { it.source }.flatMap { (_, l) -> dated(s, l, now) }
             reachBackTo(s, taken)
+            if (sensor.isNotEmpty()) note?.write(SensorUse.SENSOR)
             if (sensor.isNotEmpty() && look?.noSensor == true) note(s, look!!.copy(noSensor = false))
             makeRoom(s, taken)
             val before = inWindow(s, now)

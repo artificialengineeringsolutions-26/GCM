@@ -68,8 +68,17 @@ data class LastSensor(val timeMs: Long, val timeIsSure: Boolean = true, val befo
         /** This phone has a sensor. */
         ITS_READINGS,
 
+        /** It is set up, or the user said so, and has not given a reading yet. */
+        NONE_YET,
+
         /** Not even that can be told. */
         WHETHER_THERE_IS_ONE,
+
+        /** The user was asked whether there is one, and is not sure. */
+        USER_NOT_SURE,
+
+        /** The first start: the user has not been asked yet. */
+        USER_NOT_ASKED,
     }
 }
 

@@ -87,6 +87,10 @@ fun coveredText(used: List<Reading>, nowMs: Long): String? = Glucose.coveredPerc
 fun sensorStopped(last: LastSensor?, nowMs: Long): String? = when {
     last == null -> null
     last.lost == LastSensor.Lost.ITS_READINGS -> "Waiting for the sensor. No reading from it is stored on this phone any more"
+    last.lost == LastSensor.Lost.NONE_YET -> "Waiting for the first reading from the sensor"
+    last.lost == LastSensor.Lost.USER_NOT_ASKED -> "Please answer the question below. Until then a number from another app is shown as not checked"
+    last.lost == LastSensor.Lost.USER_NOT_SURE ->
+        "You are not sure whether this phone reads a sensor, so a number from another app is shown as not checked. If there is none, say so below"
     last.lost == LastSensor.Lost.WHETHER_THERE_IS_ONE ->
         "This app cannot tell whether a sensor is used on this phone, because its records are missing. If there is none, say so below"
     !last.timeIsSure -> "No reading from the sensor since this phone's clock was changed"

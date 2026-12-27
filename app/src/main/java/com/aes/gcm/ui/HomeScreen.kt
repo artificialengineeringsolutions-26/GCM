@@ -157,8 +157,11 @@ fun HomeScreen() {
 
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
+            if (lastSensor?.lost == LastSensor.Lost.USER_NOT_ASKED) SensorQuestionCard(ReadingRepository::readsSensor)
             NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack, onHide = ReadingRepository::hideWronglyDated)
-            if (top.stopped != null) NoSensorCard(lastSensor?.lost == LastSensor.Lost.WHETHER_THERE_IS_ONE, onConfirm = ReadingRepository::noSensorAnyMore)
+            if (top.stopped != null && lastSensor?.lost != LastSensor.Lost.USER_NOT_ASKED) {
+                NoSensorCard(hadOne = lastSensor?.lost == null || lastSensor?.lost == LastSensor.Lost.ITS_READINGS, onConfirm = ReadingRepository::noSensorAnyMore)
+            }
             TirCard(readings, now)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
@@ -187,13 +190,33 @@ fun HomeScreen() {
 }
 
 
+/** Asked once, at the first start. A card among the others, not a dialog: a number that comes in shows above it. */
+@Composable
+private fun SensorQuestionCard(onAnswer: (Boolean?) -> Unit) {
+    WhiteCard {
+        Text("Does this phone read a glucose sensor directly?", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
+        Text(
+            "Yes: this app connects to the sensor itself. No: the readings come from another app, such as JugglucoNG or xDrip+.",
+            fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = 6.dp),
+        )
+        Row(Modifier.padding(top = 8.dp)) {
+            Button(onClick = { onAnswer(true) }) { Text("Yes") }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { onAnswer(false) }) { Text("No") }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { onAnswer(null) }) { Text("Not sure") }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+}
+
 /** For someone who has stopped using a sensor on this phone for good. Two taps, so it is not done by accident. */
 @Composable
-private fun NoSensorCard(cannotTell: Boolean, onConfirm: () -> Unit) {
+private fun NoSensorCard(hadOne: Boolean, onConfirm: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     WhiteCard {
         if (!asking) {
-            TextButton(onClick = { asking = true }) { Text(if (cannotTell) "I do not use a sensor on this phone" else "I no longer use a sensor on this phone", fontSize = 15.sp) }
+            TextButton(onClick = { asking = true }) { Text(if (hadOne) "I no longer use a sensor on this phone" else "I do not use a sensor on this phone", fontSize = 15.sp) }
         } else {
             Text(
                 "The red message will go away. If you do still use a sensor, you will not be told that it has stopped. " +

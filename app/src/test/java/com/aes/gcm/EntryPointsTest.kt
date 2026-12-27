@@ -11,6 +11,7 @@ import com.aes.gcm.data.ReadingTime
 import com.aes.gcm.data.SensorNote
 import com.aes.gcm.ottai.OttaiReading
 import com.aes.gcm.ottai.OttaiRecord
+import com.aes.gcm.ottai.OttaiRegistry
 import com.aes.gcm.ottai.OttaiSample
 import com.aes.gcm.ottai.SensorSamples
 import com.aes.gcm.source.DirectSensor
@@ -513,7 +514,7 @@ class EntryPointsTest {
 
     @Test fun storageLost_anotherAppOnly_staysFullSize() {
         for (way in 0..14) for (restart in listOf(false, true)) {
-            val p = FakePhone(); noon(); val s = MemoryStore(); open(p, s); send(p, 90.0); pass(min)
+            val p = FakePhone(); noon(); val s = MemoryStore(); open(p, s); ReadingRepository.readsSensor(false); send(p, 90.0); pass(min)
             if (restart) { now += 20_000; elapsed = 20_000; boot++ }
             lose(p, way, s)
             for (k in 1..20) { send(p, 100.0 + k); assertNull("$way $k", screen().stopped); assertEquals("${100 + k}", screen().value); assertEquals("From another app", screen().source); pass(min) }
@@ -523,7 +524,7 @@ class EntryPointsTest {
     @Test fun storageLostWhileTheAppRuns_theNewReadingIsKept_andTheMarkIsThere() {
         for (own in listOf(true, false)) for (at in 1..40) {
             val p = FakePhone(); noon(); val s = MemoryStore()
-            open(p, s); if (own) sensor(50.0) else send(p, 90.0); pass(16 * min)
+            open(p, s); ReadingRepository.readsSensor(own); if (own) sensor(50.0) else send(p, 90.0); pass(16 * min)
             open(p, damagedStore(s, at)); var done = 0
             for (k in 1..3) { ReadingRepository.add(Reading(now, 100.0 + k, null, ReadingSource.ANOTHER_APP)) { done++ }; assertEquals("own $own, $at", "${100 + k}", screen().value); assertEquals("$own $at $k", own, screen().stopped != null); pass(min) }
             assertEquals("told once for each that it is done", 3, done)
@@ -544,12 +545,12 @@ class EntryPointsTest {
 
     @Test fun storageLost_andTheNoteToo_aSensorThatIsSetUpStillTells() {
         val p = FakePhone(); p.getSharedPreferences("ottai", 0).edit().putString("current_sensor", "MADEUP000000").commit(); noon()
-        open(p, MemoryStore()); assertEquals(LOST, screen().stopped); send(p, 100.0); onlyMarked("set up", "100")
+        open(p, MemoryStore()); assertEquals(FIRST, screen().stopped); send(p, 100.0); onlyMarked("set up", "100")
     }
 
     @Test fun halfOfTheNoteLost_theOtherHalfTells() {
         for (own in listOf(true, false)) for (half in 0..3) {
-            val p = FakePhone(); noon(); open(p, MemoryStore()); if (own) sensor(50.0) else send(p, 90.0)
+            val p = FakePhone(); noon(); open(p, MemoryStore()); ReadingRepository.readsSensor(own); if (own) sensor(50.0) else send(p, 90.0)
             val copy = p.filesDir.resolve("sensor_use.txt"); val prefs = p.getSharedPreferences("sensor_use", 0) as MemoryPrefs
             when (half) { 0 -> copy.delete(); 1 -> copy.writeText("\u0000"); 2 -> prefs.map.clear(); 3 -> prefs.map["use"] = 7 }
             open(p, MemoryStore()); assertEquals("$own $half", if (own) LOST else null, screen().stopped)
@@ -566,9 +567,91 @@ class EntryPointsTest {
         }
     }
 
-    @Test fun firstStartAfterInstalling_asksNothing() {
-        val p = FakePhone(); noon(); open(p, MemoryStore()); assertNull(screen().stopped); send(p, 100.0)
-        assertNull(screen().stopped); assertEquals("100", screen().value); assertEquals("From another app", screen().source)
+    // ---------- the first start, and a sensor that is set up but has given no reading ----------
+
+    private val FIRST = "Waiting for the first reading from the sensor"
+    private val ASK = "Please answer the question below. Until then a number from another app is shown as not checked"
+    private val NOT_SURE = "You are not sure whether this phone reads a sensor, so a number from another app is shown as not checked. If there is none, say so below"
+    private fun setUp(p: FakePhone, id: String = "MADEUP000001") = OttaiRegistry.saveCurrentSensor(p, id, "made up")
+    private fun fullSize(what: String, number: String) { assertNull(what, screen().stopped); assertEquals(what, number, screen().value); assertEquals(what, "From another app", screen().source) }
+
+    @Test fun firstStart_asksOnce_andShowsTheNumberMarkedMeanwhile() {
+        for ((answer, says) in listOf(true to FIRST, false to null, null to NOT_SURE)) {
+            val p = FakePhone(); noon(); open(p, MemoryStore())
+            assertEquals(ASK, screen().stopped); assertEquals(LastSensor.Lost.USER_NOT_ASKED, ReadingRepository.lastSensor.value!!.lost)
+            send(p, 100.0); onlyMarked("a reading is not held back by the question", "100")
+            pass(min); open(p, store); assertEquals("still not answered", ASK, screen().stopped)
+            ReadingRepository.readsSensor(answer)
+            for (k in 1..30) {
+                send(p, 100.0 + k); assertEquals("$answer", says, screen().stopped); assertEquals("${100 + k}", screen().value)
+                if (says == null) fullSize("$answer", "${100 + k}") else onlyMarked("$answer", "${100 + k}")
+                pass(min); if (k % 7 == 0) { now += 20_000; elapsed = 20_000; boot++ }; open(p, if (k % 11 == 0) MemoryStore() else store)
+                assertFalse("asked once only", ReadingRepository.lastSensor.value?.lost == LastSensor.Lost.USER_NOT_ASKED)
+            }
+            sensor(50.0); assertNull(screen().stopped); assertEquals("50", screen().value)
+        }
+    }
+
+    @Test fun notSureOrYes_canStillSayNo() {
+        for (answer in listOf(true, null)) {
+            val p = FakePhone(); noon(); open(p, MemoryStore()); ReadingRepository.readsSensor(answer); send(p, 100.0); onlyMarked("$answer", "100")
+            ReadingRepository.noSensorAnyMore(); fullSize("$answer", "100"); open(p, MemoryStore()); send(p, 101.0); fullSize("$answer, file lost", "101")
+        }
+    }
+
+    /** From the moment it is set up, by the app's own way of storing it, whatever was noted or answered before. */
+    @Test fun sensorSetUp_noReadingYet_anotherAppsNumberIsOnlyMarked() {
+        for (before in listOf("no", "not asked", "not sure", "older version")) for (killed in listOf(false, true)) {
+            val what = "$before, killed $killed"; val p = FakePhone(); noon()
+            if (before == "older version") p.getDatabasePath("readings.db").writeText("older")
+            open(p, if (before == "older version") MemoryStore(listOf(Reading(now - 5 * min, 90.0, null, ReadingSource.ANOTHER_APP))) else MemoryStore())
+            if (before == "no") ReadingRepository.readsSensor(false); if (before == "not sure") ReadingRepository.readsSensor(null)
+            send(p, 100.0); if (before == "no" || before == "older version") fullSize(what, "100")
+            setUp(p); if (killed) open(p, store)
+            onlyMarked("$what: at once, also for a number that is there already", "100"); assertEquals(what, FIRST, screen().stopped)
+            for (k in 1..30) {
+                pass(min); send(p, 100.0 + k); onlyMarked("$what $k", "${100 + k}"); assertEquals(FIRST, screen().stopped)
+                if (killed && k % 5 == 0) { if (k % 10 == 0) { elapsed = 20_000; boot++ }; open(p, if (k == 25) MemoryStore() else store) }
+            }
+            assertEquals("$FIRST. Starting…", SensorNotification().text(now))
+            sensor(50.0); assertNull(what, screen().stopped); assertEquals("50", screen().value); assertEquals("From the sensor", screen().source)
+        }
+    }
+
+    @Test fun sensorSetUp_thenTheUserSaysThereIsNone_untilTheNextOneIsSetUp() {
+        for (killed in listOf(false, true)) {
+            val p = FakePhone(); noon(); open(p, MemoryStore()); setUp(p); send(p, 100.0); onlyMarked("set up", "100")
+            ReadingRepository.noSensorAnyMore()
+            for (k in 1..20) { fullSize("$killed $k", "${99 + k}"); pass(min); if (killed) open(p, if (k == 10) MemoryStore() else store); send(p, 100.0 + k) }
+            setUp(p); if (killed) open(p, store); onlyMarked("the same sensor, set up again", "120")
+            ReadingRepository.noSensorAnyMore(); fullSize("no again", "120"); setUp(p, "MADEUP000002"); onlyMarked("another one", "120")
+        }
+    }
+
+    @Test fun sensorSetUp_afterAnEarlierOneWasGivenUp() {
+        val p = FakePhone(); noon(); open(p, MemoryStore()); setUp(p); sensor(50.0); pass(24 * 60 * min); ReadingRepository.noSensorAnyMore(); send(p, 100.0); fullSize("given up", "100")
+        setUp(p, "MADEUP000002"); onlyMarked("a new one", "100"); assertEquals("No reading from the sensor since 27 Dec 2026, 12:00, 1 day ago", screen().stopped)
+    }
+
+    /** The reviewer's seventh break: when the two halves of the note differ, the one that warns wins, whichever half it is. */
+    @Test fun halvesOfTheNoteDiffer_theOneThatWarnsWins() {
+        val says = linkedMapOf("SENSOR 0" to LOST, "SET_UP 0" to FIRST, "NOT_SURE 0" to NOT_SURE, "CANNOT_TELL 0" to CANNOT_TELL, "NOT_ASKED 0" to ASK, "SAID_NONE 0" to null, "NONE 0" to null)
+        val notes = says.keys.toList()
+        for (a in notes) for (b in notes) {
+            val p = FakePhone(); noon(); p.getSharedPreferences("sensor_use", 0).edit().putString("use", a).commit(); p.filesDir.resolve("sensor_use.txt").writeText(b)
+            open(p, MemoryStore()); val wins = notes[minOf(notes.indexOf(a), notes.indexOf(b))]
+            assertEquals("settings $a, file $b", says[wins], screen().stopped)
+            send(p, 100.0); if (says[wins] == null) fullSize("$a, $b", "100") else onlyMarked("$a, $b", "100")
+            assertEquals("the halves agree again", listOf(wins, wins), listOf(p.getSharedPreferences("sensor_use", 0).getString("use", null), p.filesDir.resolve("sensor_use.txt").readText()))
+        }
+    }
+
+    @Test fun halvesOfTheNoteDiffer_onHowOftenASensorWasSetUp() {
+        for (inFile in listOf(true, false)) {
+            val p = FakePhone(); noon(); open(p, MemoryStore()); setUp(p); setUp(p); ReadingRepository.noSensorAnyMore(); assertNull(screen().stopped)
+            if (inFile) p.filesDir.resolve("sensor_use.txt").writeText("SAID_NONE 1") else p.getSharedPreferences("sensor_use", 0).edit().putString("use", "SAID_NONE 1").commit()
+            open(p, store); assertEquals("the older answer was given before the last sensor", FIRST, screen().stopped)
+        }
     }
 
     // ---------- two breaks of the reviewer that no test had caught ----------
@@ -579,7 +662,7 @@ class EntryPointsTest {
             val p = FakePhone(); noon(); open(p, MemoryStore()); sensor(50.0); pass(min); send(p, 100.0)
             val s = store; var looks = 0
             // Nothing of this life is left in memory when the app is started anew, so begin from a phone without a sensor.
-            open(FakePhone(), MemoryStore()); assertNull(ReadingRepository.lastSensor.value)
+            open(FakePhone(), MemoryStore()); ReadingRepository.readsSensor(false); assertNull(ReadingRepository.lastSensor.value)
             now += 16 * min; elapsed += 16 * min
             s.insert(listOf(Reading(now, 100.0, null, ReadingSource.ANOTHER_APP)))
             if (lost) s.rows.values.removeAll { it.source == ReadingSource.SENSOR }

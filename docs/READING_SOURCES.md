@@ -54,14 +54,19 @@ A refused app that Android names appears with an **Allow** button. The check use
 
 | Sign | The app takes it that |
 |---|---|
-| The user said that no sensor is used | There is none |
-| Readings from a sensor are stored | There is one |
-| The note. If its two halves differ, the one that warns wins | As noted |
-| A sensor is set up on this phone | There is one |
-| Readings from other apps are stored, or the app was never used before | There is none |
+| The user said that no sensor is used, and none was set up after that | There is none |
+| Readings from a sensor are stored, or were noted | There is one |
+| A sensor is set up on this phone, with or without a reading from it | There is one, from that moment |
+| The rest of the note | As noted |
+| Readings from other apps are stored, and nothing was noted (an older version) | There is none |
+| Nothing at all: the first start | **It asks** (below) |
 | Nothing is left, but the app was used before | **It cannot tell, and acts as if there is one** |
 
-With a sensor whose readings are gone, the top says "Waiting for the sensor. No reading from it is stored on this phone any more". When the app cannot tell, it says so, and the button below reads "I do not use a sensor on this phone". In both, another app's number shows only in the white box. **"Clear storage" in Android's settings removes everything, the note too: the app then starts as if newly installed.**
+If the two halves of the note differ, the one that warns wins.
+
+**What the top says.** Readings gone: "Waiting for the sensor. No reading from it is stored on this phone any more". Set up, no reading yet: "Waiting for the first reading from the sensor". Cannot tell: it says so, and the button below reads "I do not use a sensor on this phone". In all of them another app's number shows only in the white box.
+
+**The first start.** A card asks once: "Does this phone read a glucose sensor directly?" It is not a dialog: a number that comes in shows above it, in the white box. "Yes" and "Not sure" act as if there is a sensor. "No" shows other apps' numbers in the usual size, until a sensor is set up. "Clear storage" in Android's settings and a new installation are first starts.
 
 **"I no longer use a sensor on this phone"** is a button under the message. After a second tap the message goes. It never goes by itself. The next reading from a sensor brings the rule back.
 
