@@ -33,11 +33,14 @@ object ReadingRepository {
         /** Of those, the ones whose time has come (after a clock was corrected, for example). */
         val canPutBack: Int = 0,
         /** From the sensor, stored, and later than the clock: kept, and shown again once the clock is right. */
-        val waiting: Int = 0,
+        val waitingList: List<Reading> = emptyList(),
         /** The phone's clock minus the sensor's time, at the last live reading. */
         val clockOffMs: Long = 0L,
+        /** The times of those whose notice the user has hidden. They stay in the two lists. */
+        val hidden: Set<Long> = emptySet(),
     ) {
         val setAside: Int get() = list.size
+        val waiting: Int get() = waitingList.size
     }
 
     private var store: ReadingStore? = null
@@ -59,6 +62,14 @@ object ReadingRepository {
 
     /** Only readings dated from here on may be the current one. 0 unless the clock seems to have been set back. */
     val currentFrom: StateFlow<Long> = _currentFrom.asStateFlow()
+
+    private val _lastIsInReadings = MutableStateFlow(false)
+
+    /**
+     * After a restart of the phone: the newest of [readings] is the last one that came in before it. False when the
+     * clock is known to have been set back, because the last one may then be dated later than now.
+     */
+    val lastIsInReadings: StateFlow<Boolean> = _lastIsInReadings.asStateFlow()
 
     private val _lastSensor = MutableStateFlow<LastSensor?>(null)
 
@@ -132,9 +143,11 @@ object ReadingRepository {
         note(s, Look(now, elapsed(), boot(), from, until, changed, was?.noSensor ?: false))
         s.setAsideLaterThan(now + ReadingTime.TOLERANCE_MS, now)
         cleanUp(s, now)
+        // Before the readings: a number from another app must not be on the screen for a moment without its mark.
+        publishLastSensor(s, now)
+        _lastIsInReadings.value = from > 0L && !changed && (s.newestUpTo(Long.MAX_VALUE) ?: 0L) <= now
         _readings.value = inWindow(s, now)
         publishAhead(s, now)
-        publishLastSensor(s, now)
     }
 
     private fun note(s: ReadingStore, l: Look) {
@@ -153,7 +166,8 @@ object ReadingRepository {
 
     /**
      * Looked up in all that is stored, so a sensor that stopped days ago, or before a restart, is still known. When
-     * the clock was set back and nothing came from the sensor since, its last time cannot be told.
+     * the clock was set back and nothing came from the sensor since, its last time cannot be told. When the phone was
+     * restarted and nothing came from the sensor since, its last reading does not count, however young it looks.
      */
     private fun publishLastSensor(s: ReadingStore, now: Long) {
         val l = look
@@ -161,7 +175,7 @@ object ReadingRepository {
         val sure = s.newestSensor(now, sureOnly = true)
         _lastSensor.value = when {
             l == null || l.noSensor -> null
-            sure != null && (!l.changed || sure >= l.fromMs) -> LastSensor(sure)
+            sure != null && (!l.changed || sure >= l.fromMs) -> LastSensor(sure, beforeRestart = sure < l.fromMs)
             any != null || s.sensorLaterThan(now).isNotEmpty() -> LastSensor(now, timeIsSure = false)
             else -> null
         }
@@ -223,8 +237,22 @@ object ReadingRepository {
     private fun publishAhead(s: ReadingStore, now: Long) {
         val aside = s.setAside()
         _ahead.value = Ahead(
-            refusedTimes.size, aside, aside.count { it.reading.timeMs <= now }, s.sensorLaterThan(now + ReadingTime.JITTER_MS).size, clockOffMs,
+            refusedTimes.size, aside, aside.count { it.reading.timeMs <= now },
+            s.since(now + ReadingTime.JITTER_MS + 1).filter { it.source == ReadingSource.SENSOR }, clockOffMs, s.noticeHidden(),
         )
+    }
+
+    /**
+     * The user has read the notice about the readings that are dated later than the clock. It goes, for those
+     * readings only: another one brings it back. No reading is deleted, and all stay in the list on the screen.
+     */
+    fun hideWronglyDated() {
+        val s = store ?: return
+        io {
+            val a = _ahead.value
+            s.hideNotice(a.list.map { it.reading.timeMs } + a.waitingList.map { it.timeMs })
+            publishAhead(s, clock())
+        }
     }
 
     /** Notes how far the phone's clock and the sensor's own time disagree: [offMs] below 0 means the phone is behind. */
@@ -296,7 +324,8 @@ object ReadingRepository {
     /**
      * After a restart of the phone the first reading can start the app, and is then dated a little before the app
      * looked at the clock. It did come in last, so it counts, and what was stored from its time on does not. The time
-     * the sensor itself counts can differ from the clock by the tolerance.
+     * the sensor itself counts can differ from the clock by the tolerance. For the sensor's first reading it does not
+     * matter that another app was quicker.
      */
     private fun reachBackTo(s: ReadingStore, taken: List<Reading>) {
         val l = look ?: return
@@ -304,8 +333,9 @@ object ReadingRepository {
         val reach = if (newest.source == ReadingSource.SENSOR) ReadingTime.TOLERANCE_MS + ReadingTime.JITTER_MS else 60_000L
         if (newest.timeMs >= l.fromMs || newest.timeMs < l.fromMs - reach) return
         val stored = s.since(newest.timeMs)
-        if (stored.any { it.timeMs >= l.fromMs && !it.doubtfulTime }) return
-        s.markDoubtful(stored.map { it.timeMs })
+        val since = stored.filter { it.timeMs >= l.fromMs && !it.doubtfulTime }
+        if (since.any { newest.source != ReadingSource.SENSOR || it.source == ReadingSource.SENSOR }) return
+        s.markDoubtful(stored.filter { it.timeMs < l.fromMs }.map { it.timeMs })
         note(s, l.copy(fromMs = newest.timeMs))
     }
 

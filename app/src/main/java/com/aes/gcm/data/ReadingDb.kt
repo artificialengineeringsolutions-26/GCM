@@ -24,6 +24,7 @@ internal class ReadingDb(context: Context) :
             val columns = db.rawQuery("SELECT * FROM set_aside LIMIT 0", null).use { it.columnNames.toList() }
             if ("clock_ms" !in columns) db.execSQL("ALTER TABLE set_aside ADD COLUMN clock_ms INTEGER NOT NULL DEFAULT 0")
             db.execSQL("CREATE TABLE IF NOT EXISTS doubtful (time_ms INTEGER PRIMARY KEY)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS notice_hidden (time_ms INTEGER PRIMARY KEY)")
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS clock_look (id INTEGER PRIMARY KEY, clock_ms INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, " +
                     "boot INTEGER NOT NULL, from_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL, changed INTEGER NOT NULL, no_sensor INTEGER NOT NULL)"
@@ -161,7 +162,16 @@ internal class ReadingDb(context: Context) :
         return out
     }
 
-    /** Copies and deletes in one step, so a reading is never lost between the two tables. */
+    override fun hideNotice(timesMs: List<Long>) = inOneStep { db ->
+        for (t in timesMs) db.execSQL("INSERT OR IGNORE INTO notice_hidden (time_ms) VALUES (?)", arrayOf<Any>(t))
+    }
+
+    override fun noticeHidden(): Set<Long> {
+        val out = HashSet<Long>()
+        readableDatabase.rawQuery("SELECT time_ms FROM notice_hidden", null).use { while (it.moveToNext()) out += it.getLong(0) }
+        return out
+    }
+
     override fun lastLook(): Look? =
         readableDatabase.rawQuery("SELECT clock_ms, elapsed_ms, boot, from_ms, until_ms, changed, no_sensor FROM clock_look WHERE id = 1", null).use {
             if (!it.moveToFirst()) null
@@ -174,6 +184,7 @@ internal class ReadingDb(context: Context) :
             arrayOf<Any>(look.clockMs, look.elapsedMs, look.boot, look.fromMs, look.untilMs, if (look.changed) 1 else 0, if (look.noSensor) 1 else 0),
         )
 
+    /** All or nothing, so a reading is never lost between two tables. */
     private fun inOneStep(work: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase
         db.beginTransaction()

@@ -21,19 +21,22 @@ import com.aes.gcm.source.SourceCheck
 private const val LONGEST = 100
 
 @Composable
-internal fun NoticesCard(state: SourceCheck.State, ahead: ReadingRepository.Ahead, unit: Glucose.Unit, onPutBack: () -> Unit) {
+internal fun NoticesCard(state: SourceCheck.State, ahead: ReadingRepository.Ahead, unit: Glucose.Unit, onPutBack: () -> Unit, onHide: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val lines = notices(state, ahead)
-    if (lines.isEmpty()) return
+    val inList = ahead.setAside + ahead.waiting
+    if (lines.isEmpty() && inList == 0) return
     Column {
         WhiteCard {
             lines.forEachIndexed { i, line ->
                 Text(line, fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = if (i == 0) 0.dp else 10.dp))
             }
-            if (ahead.setAside > 0) {
-                TextButton(onClick = { open = !open }) { Text(if (open) "Hide the readings set aside" else "Show the readings set aside") }
+            // The list stays within reach when its notice is hidden.
+            if (canHide(ahead)) TextButton(onClick = onHide) { Text("Hide the notice, keep the readings") }
+            if (inList > 0) {
+                TextButton(onClick = { open = !open }) { Text(if (open) "Close the list" else "List of wrongly dated readings ($inList)") }
             }
-            if (open) {
+            if (open && inList > 0) {
                 val all = asideLines(ahead, unit)
                 // The newest first. The list can be long after a wrong clock.
                 all.asReversed().take(LONGEST).forEach {

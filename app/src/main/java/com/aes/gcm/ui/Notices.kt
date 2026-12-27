@@ -1,6 +1,7 @@
 package com.aes.gcm.ui
 
 import com.aes.gcm.data.Glucose
+import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.source.SourceCheck
@@ -24,12 +25,12 @@ internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): 
             "${if (ahead.clockOffMs < 0) "behind" else "ahead"}. Readings from the sensor are still shown. " +
             "Check the phone's date and time.",
     )
-    if (ahead.waiting > 0) add(
+    if (ahead.waitingList.any { it.timeMs !in ahead.hidden }) add(
         "${count(ahead.waiting, "reading from the sensor is", "readings from the sensor are")} dated later than this phone's clock, " +
             "so the clock is wrong now or was wrong then. Nothing is lost: they show once the clock has reached their time. " +
             "Check the phone's date and time.",
     )
-    if (ahead.setAside > 0) add(
+    if (ahead.list.any { it.reading.timeMs !in ahead.hidden }) add(
         "${count(ahead.setAside, "stored reading was", "stored readings were")} set aside and not shown: " +
             "dated later than this phone's clock. Check the phone's date and time.",
     )
@@ -46,16 +47,23 @@ private fun span(ms: Long): String {
 
 private fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
-/** One line of the list of readings that were set aside. */
+/** True while a notice shows that the user may hide: about stored readings, which stay in the list. */
+internal fun canHide(ahead: ReadingRepository.Ahead): Boolean =
+    ahead.waitingList.any { it.timeMs !in ahead.hidden } || ahead.list.any { it.reading.timeMs !in ahead.hidden }
+
+/** One line of the list of wrongly dated readings. */
 internal data class AsideLine(val what: String, val why: String)
 
-/** The list the user can open: the time on the reading, its value, where it came from, and why it is not shown. */
+/**
+ * The list the user can open, also when the notice is hidden: the time on the reading, its value, where it came from,
+ * and why it is not shown. The oldest first.
+ */
 internal fun asideLines(ahead: ReadingRepository.Ahead, unit: Glucose.Unit, zone: TimeZone = TimeZone.getDefault()): List<AsideLine> {
     val day = SimpleDateFormat("d MMM yyyy, H:mm", Locale.ENGLISH).apply { timeZone = zone }
-    return ahead.list.map {
-        AsideLine(
-            "${day.format(Date(it.reading.timeMs))} · ${Glucose.format(it.reading.mgdl, unit)} ${unit.label} · ${ReadingSource.label(it.reading.source)}",
-            "Not shown: this is later than the phone's clock, which said ${day.format(Date(it.clockMs))}.",
-        )
+    fun what(r: Reading) = "${day.format(Date(r.timeMs))} · ${Glucose.format(r.mgdl, unit)} ${unit.label} · ${ReadingSource.label(r.source)}"
+    val aside = ahead.list.map {
+        it.reading.timeMs to AsideLine(what(it.reading), "Not shown: this is later than the phone's clock, which said ${day.format(Date(it.clockMs))}.")
     }
+    val waiting = ahead.waitingList.map { it.timeMs to AsideLine(what(it), "Not shown yet: this is later than the phone's clock. It shows once the clock has reached it.") }
+    return (aside + waiting).sortedBy { it.first }.map { it.second }
 }

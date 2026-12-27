@@ -36,8 +36,16 @@ object ScreenTime {
     fun mayDraw(workedOutForMs: Long, realMs: Long): Boolean = realMs - workedOutForMs in -1_000L..GOOD_FOR_MS
 }
 
-/** [fromMs]: see [ReadingTime.current]. [lastSensor]: null when this device never had a reading from a sensor of its own. */
-fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long = 0L, lastSensor: LastSensor? = null): Shown {
+/** The periods the chart can show, in hours. It starts with the first. */
+val CHART_HOURS = listOf(3, 8, 12, 24)
+
+/**
+ * [fromMs]: see [ReadingTime.current]. [lastSensor]: null when this device never had a reading from a sensor of its own.
+ * [lastIsInReadings]: the newest of [readings] is known to be the last one that came in, so the screen may say where it is.
+ */
+fun shown(
+    readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long = 0L, lastSensor: LastSensor? = null, lastIsInReadings: Boolean = false,
+): Shown {
     val newest = ReadingTime.current(readings, nowMs, fromMs)
     val now = newest?.takeUnless { ReadingTime.isStale(it, nowMs) }
     val stopped = sensorStopped(lastSensor, nowMs)
@@ -50,18 +58,31 @@ fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long
         source = newest?.let { ReadingSource.label(it.source) + if (other) ". Not checked against the sensor." else "" },
         stopped = stopped,
         why = if (newest != null || fromMs == 0L) null else
-            "The phone was restarted or its clock was changed, so the age of the last reading is not certain. The next reading will show here.",
+            "The phone was restarted or its clock was changed, so the age of the last reading is not certain. The next reading will show here." +
+                if (lastIsInReadings) whereTheLastIs(readings, nowMs) else "",
     )
 }
+
+private fun whereTheLastIs(readings: List<Reading>, nowMs: Long): String {
+    val last = readings.filter { it.timeMs <= nowMs }.maxOfOrNull { it.timeMs } ?: return ""
+    val hours = CHART_HOURS.firstOrNull { nowMs - last <= it * 3_600_000L } ?: return ""
+    return " The last reading is in the chart below" + if (hours == CHART_HOURS.first()) "." else ", under ${hours}h."
+}
+
+/** "From readings covering 31% of the day so far", for beside a figure of today, or null without a reading. */
+fun coveredText(used: List<Reading>, nowMs: Long): String? = Glucose.coveredPercent(used, Glucose.startOfToday(nowMs), nowMs)
+    ?.let { "From readings covering ${if (it < 1) "less than 1" else "$it"}% of the day so far" }
 
 /**
  * "No reading from the sensor since 14:05, 22 minutes ago", or null while the sensor's last reading is not stale by
  * the app's own rule ([Glucose.STALE_MS]), and for someone whose phone never had a reading from a sensor of its own.
+ * After a restart of the phone it does not wait for that: the last reading does not count any more, so until the
+ * sensor's next one a number from another app must not look like the sensor's.
  */
 fun sensorStopped(last: LastSensor?, nowMs: Long): String? = when {
     last == null -> null
     !last.timeIsSure -> "No reading from the sensor since this phone's clock was changed"
-    nowMs - last.timeMs <= Glucose.STALE_MS -> null
+    nowMs - last.timeMs <= Glucose.STALE_MS -> if (last.beforeRestart) "Waiting for the sensor since the phone was restarted" else null
     else -> "No reading from the sensor since ${clockTime(last.timeMs, nowMs)}, ${longAge(nowMs - last.timeMs)} ago"
 }
 

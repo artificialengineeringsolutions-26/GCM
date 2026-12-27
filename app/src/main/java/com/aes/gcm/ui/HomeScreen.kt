@@ -130,7 +130,8 @@ fun HomeScreen() {
     val now = System.currentTimeMillis().also { looks }
     val latest = ReadingTime.current(readings, now, currentFrom)
     val lastSensor by ReadingRepository.lastSensor.collectAsStateWithLifecycle()
-    val top = shown(readings, now, unit, currentFrom, lastSensor)
+    val lastIsInReadings by ReadingRepository.lastIsInReadings.collectAsStateWithLifecycle()
+    val top = shown(readings, now, unit, currentFrom, lastSensor, lastIsInReadings && !ReadingRepository.clockMoved())
 
     Column(
         Modifier
@@ -155,9 +156,9 @@ fun HomeScreen() {
 
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
-            NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack)
+            NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack, onHide = ReadingRepository::hideWronglyDated)
             if (top.stopped != null) NoSensorCard(onConfirm = ReadingRepository::noSensorAnyMore)
-            TirCard(Glucose.today(readings, now))
+            TirCard(readings, now)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
             Spacer(Modifier.height(14.dp))

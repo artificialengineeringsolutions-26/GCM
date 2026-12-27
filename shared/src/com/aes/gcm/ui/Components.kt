@@ -47,11 +47,11 @@ import com.aes.gcm.data.Glucose
 
 import com.aes.gcm.data.Reading
 
-private val SPANS = listOf("3h" to 3, "8h" to 8, "12h" to 12, "24h" to 24)
+private val SPANS = CHART_HOURS.map { "${it}h" to it }
 
 @Composable
 fun ChartCard(readings: List<Reading>, now: Long, unit: Glucose.Unit) {
-    var spanHours by remember { mutableStateOf(3) }
+    var spanHours by remember { mutableStateOf(CHART_HOURS.first()) }
     val basis = remember(readings, spanHours, now) { Basis(readings.filter { it.timeMs in (now - spanHours * 3_600_000L)..now }) }
     WhiteCard {
         Row(
@@ -218,8 +218,8 @@ private fun StoppedTop(stopped: String, value: String?, arrow: String, unit: Glu
 }
 
 @Composable
-fun TirCard(today: List<Reading>) {
-    val basis = remember(today) { Basis(today) }
+fun TirCard(readings: List<Reading>, now: Long) {
+    val basis = remember(readings, now) { Basis(Glucose.today(readings, now)) }
     val stats = Glucose.stats(basis.used)
     WhiteCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,6 +243,10 @@ fun TirCard(today: List<Reading>) {
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                // How much the percentage rests on. Not in grey: one reading alone can say 100%.
+                coveredText(basis.used, now)?.let {
+                    Text(it, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, end = 8.dp))
+                }
                 basis.note?.let {
                     Text(it, color = GcmColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp, end = 8.dp))
                 }

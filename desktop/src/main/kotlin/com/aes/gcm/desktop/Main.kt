@@ -136,7 +136,7 @@ fun DesktopHome() {
         )
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
-            TirCard(Glucose.today(readings, now))
+            TirCard(readings, now)
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
             Spacer(Modifier.height(14.dp))

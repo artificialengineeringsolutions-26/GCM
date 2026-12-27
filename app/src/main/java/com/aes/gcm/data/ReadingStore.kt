@@ -56,6 +56,10 @@ internal interface ReadingStore {
     fun setAsideLaterThan(limitMs: Long, clockMs: Long)
     fun setAside(): List<SetAside>
 
+    /** The user has seen that these are wrongly dated and hid the notice. Nothing happens to the readings. */
+    fun hideNotice(timesMs: List<Long>)
+    fun noticeHidden(): Set<Long>
+
     fun lastLook(): Look?
     fun noteLook(look: Look)
 

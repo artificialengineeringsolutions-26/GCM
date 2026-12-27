@@ -59,9 +59,10 @@ object ReadingTime {
 
 /**
  * When the directly connected sensor last gave a reading, as far as this device has them stored. [timeIsSure] is
- * false when the clock was set back since: then the time on that reading may be wrong.
+ * false when the clock was set back since: then the time on that reading may be wrong. [beforeRestart] is true when
+ * the phone was restarted since: then that reading is not the current one, however young it looks.
  */
-data class LastSensor(val timeMs: Long, val timeIsSure: Boolean = true)
+data class LastSensor(val timeMs: Long, val timeIsSure: Boolean = true, val beforeRestart: Boolean = false)
 
 /** Where a reading came from, in the few words shown beside it. */
 object ReadingSource {

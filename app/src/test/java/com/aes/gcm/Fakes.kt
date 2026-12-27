@@ -24,6 +24,9 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     override fun markDoubtful(timesMs: List<Long>) { doubtful += timesMs }
     override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it; if (it.doubtfulTime) doubtful += it.timeMs else doubtful -= it.timeMs }
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
+    private val hidden = HashSet<Long>()
+    override fun hideNotice(timesMs: List<Long>) { hidden += timesMs }
+    override fun noticeHidden() = hidden.toSet()
     private var look: Look? = null
     override fun lastLook() = look
     override fun noteLook(look: Look) { this.look = look }

@@ -49,15 +49,30 @@ object Glucose {
         return RangeStats(readings.size, low, inRange, high)
     }
 
+    /** Local midnight, where "today" starts. */
+    fun startOfToday(nowMs: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
     /** Readings from local midnight until now, for "Today's TIR". */
     fun today(readings: List<Reading>, nowMs: Long): List<Reading> {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = nowMs
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return readings.filter { it.timeMs in cal.timeInMillis..nowMs }
+        val start = startOfToday(nowMs)
+        return readings.filter { it.timeMs in start..nowMs }
+    }
+
+    /**
+     * How much of the time from [fromMs] to [nowMs] the readings cover, in per cent, or null without a reading in it.
+     * A reading covers the time after it until the next one, for [STALE_MS] at most: as long as the screen would
+     * have shown it as the current one. Rounded down, so it never says more than there is.
+     */
+    fun coveredPercent(readings: List<Reading>, fromMs: Long, nowMs: Long): Int? {
+        val times = readings.map { it.timeMs }.filter { it in fromMs..nowMs }.sorted()
+        if (times.isEmpty() || nowMs <= fromMs) return null
+        val covered = times.indices.sumOf { i -> minOf((times.getOrNull(i + 1) ?: nowMs) - times[i], STALE_MS) }
+        return (covered * 100 / (nowMs - fromMs)).toInt()
     }
 }

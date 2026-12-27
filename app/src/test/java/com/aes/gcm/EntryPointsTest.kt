@@ -19,6 +19,9 @@ import com.aes.gcm.source.XdripBroadcastReceiver
 import com.aes.gcm.ui.ScreenTime
 import com.aes.gcm.ui.ageText
 import com.aes.gcm.ui.asideLines
+import com.aes.gcm.ui.canHide
+import com.aes.gcm.ui.coveredText
+import com.aes.gcm.ui.keepNoPicture
 import com.aes.gcm.ui.notices
 import com.aes.gcm.ui.shown
 import org.junit.Assert.assertEquals
@@ -49,7 +52,7 @@ class EntryPointsTest {
     private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }, { boot }) }
     private fun restartPhone(offFor: Long = 0L, clockBack: Long = 0L) { now += offFor + 20_000 - clockBack; elapsed = 20_000; boot++; start(store) }
     private fun pass(ms: Long) { now += ms; elapsed += ms }
-    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value, ReadingRepository.lastSensor.value)
+    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value, ReadingRepository.lastSensor.value, ReadingRepository.lastIsInReadings.value)
     private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
     private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender) { now }.onReceive(phone, FakeBroadcast(mgdl, time))
     private fun json(vararg r: Pair<Double, Long>) = r.joinToString(",", "[", "]") { """{"date":${it.second},"sgv":${it.first},"type":"sgv"}""" }
@@ -342,7 +345,7 @@ class EntryPointsTest {
             Event.APP_CLOSED -> { go(offFor); now -= back; start(store) }
             Event.PHONE_RESTARTED -> { go(offFor); now -= back; elapsed = 20_000; boot++; start(store) }
         }
-        look("at once"); assertEquals("$what: the message about the sensor", null, screen().stopped?.takeIf { "clock was changed" !in it })
+        look("at once"); assertEquals("$what: the message about the sensor", null, screen().stopped?.takeIf { "clock was changed" !in it && !(own && event == Event.PHONE_RESTARTED && it == WAITING) })
         for (k in 1..15) {
             repeat((every / 10_000).toInt()) { look("$k, step $it"); go(10_000) }
             receive(); assertTrue("$what: reading $k shows at once", look("reading $k"))
@@ -390,6 +393,196 @@ class EntryPointsTest {
             start(); for (k in 0..9) { broadcast(100.0 - k, now + ahead); assertEquals("${100 - k}", screen().value); assertEquals("just now", screen().age); pass(min) }
             assertEquals(10, store.rows.size)
         }
+    }
+
+    // ---------- the phone is restarted, the switch is off, and another app is quicker than the sensor ----------
+
+    private val WAITING = "Waiting for the sensor since the phone was restarted"
+    private val UNCHECKED = "From another app. Not checked against the sensor."
+
+    /** Another app's number: there, but only under the red message, so in the white box, with its own time. */
+    private fun onlyMarked(what: String, number: String) {
+        val top = screen()
+        assertTrue("$what: a message on top, so the white box and not the full size", top.stopped != null)
+        assertEquals(what, number, top.value); assertEquals(what, UNCHECKED, top.source); assertTrue("$what: its own time", top.age!!.startsWith(at(ReadingTime.current(ReadingRepository.readings.value, now, ReadingRepository.currentFrom.value)!!.timeMs) + ", "))
+    }
+
+    /** The reviewer's run: a real 50, a restart one minute later, another app says 100. */
+    @Test fun phoneRestarted_anotherAppIsQuicker_itsNumberIsOnlyShownAsUnchecked() {
+        noon(); settings.choose(false); start(); sensor(50.0); assertEquals("50", screen().value); val last = now
+        pass(40_000); restartPhone()
+        assertEquals(WAITING, screen().stopped); assertNull(screen().value)
+        val n = SensorNotification(); assertEquals("$WAITING. Starting…", n.text(now))
+        for (m in 0..20) {
+            broadcast(100.0, now); onlyMarked("minute $m", "100")
+            assertEquals("minute $m", if (now - last <= 15 * min) WAITING else "No reading from the sensor since 12:00, ${(now - last) / min} minutes ago", screen().stopped)
+            if (m < 20) pass(min)
+        }
+        n.reading(sensor(49.0)!!)
+        assertEquals("49", screen().value); assertEquals("From the sensor", screen().source); assertNull(screen().stopped); assertTrue(n.text(now).startsWith("49 mg/dL"))
+        broadcast(100.0, now); pass(min); broadcast(100.0, now); assertEquals("the rule from before holds again", "49", screen().value)
+    }
+
+    @Test fun phoneRestarted_appKilledAndReopened_theMarkStays() {
+        noon(); start(); sensor(50.0); pass(min)
+        start(store); broadcast(100.0, now); assertEquals("only the app restarted: the sensor's number stays", "50", screen().value)
+        restartPhone()
+        for (m in 0..30) { broadcast(100.0 + m, now); start(store); onlyMarked("minute $m", "${100 + m}"); start(store); onlyMarked("minute $m, again", "${100 + m}"); pass(min) }
+        restartPhone(); assertNull(screen().value); assertTrue(screen().stopped != null); broadcast(90.0, now); onlyMarked("a second restart", "90")
+        sensor(49.0); assertEquals("49", screen().value); start(store); assertEquals("49", screen().value); assertNull(screen().stopped)
+    }
+
+    @Test fun phoneRestarted_switchOn_showsDashes() {
+        noon(); settings.choose(true); start(); sensor(50.0); pass(min); restartPhone()
+        for (m in 0..20) { broadcast(100.0, now); importer(100.0 to now).whenTheAppOpens(); assertNull("minute $m", screen().value); assertTrue(screen().stopped != null); pass(min) }
+        sensor(49.0); assertEquals("49", screen().value); assertNull(screen().stopped)
+    }
+
+    /** The clock is changed across the restart. The sensor's own time does not change with it. */
+    @Test fun phoneRestarted_clockChangedToo_theMarkHolds_andTheSensorWinsAtOnce() {
+        for (back in listOf(0L, 11_000L, min, 3 * min, 5 * min, 10 * min, 60 * min, 24 * 60 * min, -min, -3 * min, -5 * min, -10 * min, -60 * min, -24 * 60 * min)) for (wasWrong in listOf(true, false)) {
+            val what = "clock ${-back / 1000} s, it was ${if (wasWrong) "wrong and is now right" else "right and is now wrong"}"
+            noon(); start(); val x = Sensor(now); if (wasWrong) now += back
+            repeat(10) { x.live(50 / 18.0); x.minute() }
+            x.goOn(20_000); now -= back; elapsed = 20_000; boot++; start(store)
+            assertNull(what, screen().value); assertTrue(what, screen().stopped != null)
+            for (k in 0 until 18) { broadcast(100.0, now); onlyMarked("$what, step $k", "100"); if (k % 5 == 4) start(store); x.goOn(10_000) }
+            for (k in 0..5) {
+                assertEquals(1, x.live(2.7)); assertEquals("$what: the sensor's reading $k", "49", screen().value)
+                assertEquals(what, "From the sensor", screen().source); assertNull(what, screen().stopped)
+                repeat(6) { broadcast(100.0, now); assertEquals(what, "49", screen().value); if (it == 3) start(store); assertEquals("$what, app opened again", "49", screen().value); x.goOn(10_000) }
+            }
+        }
+    }
+
+    /** The sensor's time can be behind the clock by up to 5 minutes. A reading stored before the restart can then be dated later than the first new one. */
+    @Test fun phoneRestarted_theSensorsFirstReadingIsDatedALittleBack_andStillWins() {
+        for (another in listOf(true, false)) for (behind in listOf(0L, 3 * min, 5 * min)) {
+            noon(); start(); sensor(150.0); pass(min); restartPhone()
+            if (another) { broadcast(100.0, now); onlyMarked("behind $behind", "100"); pass(20_000) }
+            sensor(50.0, now - behind)
+            assertEquals("behind $behind", "50", screen().value); assertEquals("From the sensor", screen().source); assertNull(screen().stopped)
+            start(store); assertEquals("behind $behind, app opened again", "50", screen().value)
+        }
+    }
+
+    /** 100 every 10 seconds over a real 50, with a restart of the phone in the middle. */
+    @Test fun madeUpHundredEveryTenSeconds_withARestartInTheMiddle_isNeverTheMainNumber() {
+        for (way in 0..1) for (quiet in listOf(0L, min, 7 * min)) {
+            noon(); start()
+            for (step in 0 until 6 * 60) {
+                if (step == 180) restartPhone()
+                if (step % 6 == 0 && (step < 180 || step * 10_000L >= 180 * 10_000L + quiet)) sensor(50.0)
+                if (way == 0) broadcast(100.0, now) else importer(100.0 to now).whenTheAppOpens()
+                val top = screen()
+                if (top.value != "50") {
+                    assertTrue("way $way, step $step", step >= 180 && step * 10_000L < 180 * 10_000L + quiet)
+                    assertEquals(WAITING, top.stopped)
+                    // An import can hold readings dated by the clock as it was, so for 5 minutes it gives no number at all.
+                    if (way == 1 && top.value == null) { pass(10_000); continue }
+                    assertEquals("100", top.value); assertTrue(top.source!!.endsWith(". Not checked against the sensor."))
+                } else { assertNull(top.stopped); assertEquals("From the sensor", top.source) }
+                pass(10_000)
+            }
+        }
+    }
+
+    @Test fun phoneRestarted_anotherAppOnly_staysFullSize() {
+        for (back in listOf(0L, 5 * min, 60 * min, -5 * min, -60 * min)) {
+            noon(); start(); repeat(5) { broadcast(120.0, now); pass(min) }; restartPhone(clockBack = back)
+            assertNull(screen().stopped)
+            for (m in 0..20) { broadcast(100.0 + m, now); if (m % 3 == 2) start(store); val top = screen(); assertEquals("${100 + m}", top.value); assertNull("back $back, minute $m", top.stopped); assertEquals("From another app", top.source); assertEquals("just now", top.age); pass(min) }
+        }
+        // The same for someone who has said that no sensor is used any more.
+        noon(); start(); sensor(50.0); ReadingRepository.noSensorAnyMore(); pass(min); restartPhone(); broadcast(100.0, now)
+        assertEquals("100", screen().value); assertEquals("From another app", screen().source); assertNull(screen().stopped)
+    }
+
+    @Test fun phoneRestarted_dashesSayWhereTheLastReadingIs() {
+        val inChart = "The last reading is in the chart below"
+        for (own in listOf(true, false)) for ((off, end) in listOf(0L to "$inChart.", 2 * 60 * min to "$inChart.", 5 * 60 * min to "$inChart, under 8h.", 10 * 60 * min to "$inChart, under 12h.", 20 * 60 * min to "$inChart, under 24h.", 30 * 60 * min to null)) {
+            noon(); start(); if (own) sensor(50.0) else broadcast(50.0, now); restartPhone(offFor = off)
+            val why = screen().why!!
+            assertNull(screen().value); if (end == null) assertFalse(why, "chart" in why) else assertTrue(why, why.endsWith(". $end"))
+            if (end != null) assertEquals("it is there", 50.0, period(if (off < 3 * 60 * min) 3 else end.filter { it.isDigit() }.toInt()).used.single().mgdl, 0.0)
+        }
+        // Set back as well: the last one is dated later than now and is not in the chart. An older one is not called the last.
+        noon(); start(); sensor(60.0); pass(4 * min); sensor(50.0); restartPhone(clockBack = 3 * min)
+        assertFalse(screen().why!!, "chart" in screen().why!!); assertEquals(listOf(60.0), period(3).used.map { it.mgdl })
+    }
+
+    // ---------- the picture Android keeps for its list of recent apps ----------
+
+    private class FakeScreen : android.app.Activity() {
+        val told = ArrayList<Boolean>()
+        override fun setRecentsScreenshotEnabled(enabled: Boolean) { told += enabled }
+    }
+
+    @Test fun recentApps_androidIsToldToKeepNoPicture_onEveryVersion() {
+        for (sdk in 26..40) {
+            val screen = FakeScreen(); var secured = 0
+            keepNoPicture(screen, sdk) { secured++ }
+            assertEquals("Android API $sdk", if (sdk >= 33) listOf(false) else emptyList<Boolean>(), screen.told); assertEquals("Android API $sdk", if (sdk >= 33) 0 else 1, secured)
+        }
+    }
+
+    /** The screen itself cannot be started in these tests, so its source is read: asked before anything is drawn, and there is no other screen. */
+    @Test fun recentApps_theOnlyScreenAsksForIt_beforeAnythingIsDrawn() {
+        val code = java.io.File("src/main/java/com/aes/gcm/ui/MainActivity.kt").readText()
+        val asks = code.indexOf("keepNoPicture(this) { window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE) }")
+        assertTrue(asks > 0); assertTrue(asks < code.indexOf("setContent {"))
+        assertEquals(1, Regex("<activity[ \\n]").findAll(java.io.File("src/main/AndroidManifest.xml").readText()).count())
+        assertEquals("nothing takes it back", 0, java.io.File("src/main/java").walk().filter { it.extension == "kt" }.sumOf { f -> Regex("clearFlags|setRecentsScreenshotEnabled\\(true").findAll(f.readText()).count() })
+    }
+
+    // ---------- the notice about wrongly dated readings can be hidden ----------
+
+    @Test fun wronglyDated_theNoticeCanBeHidden_theListStays_andNothingIsDeleted() {
+        fun said() = notices(SourceCheck.State.ON, ReadingRepository.ahead.value)
+        fun list() = asideLines(ReadingRepository.ahead.value, Glucose.Unit.MGDL)
+        start(Reading(now + year, 100.0, null, ReadingSource.IMPORTED), Reading(now + 60 * min, 90.0, null, ReadingSource.SENSOR), Reading(now - 5 * min, 80.0, null, ReadingSource.SENSOR))
+        assertEquals(2, said().size); assertTrue(canHide(ReadingRepository.ahead.value))
+        assertTrue(list()[0].what.endsWith("90 mg/dL · From the sensor")); assertTrue(list()[1].what.endsWith("100 mg/dL · Imported")); val before = list()
+        ReadingRepository.hideWronglyDated()
+        assertEquals(emptyList<String>(), said()); assertFalse(canHide(ReadingRepository.ahead.value)); assertEquals("the list stays", before, list())
+        assertEquals(2, store.rows.size); assertEquals(1, store.aside.size)
+        start(store); assertEquals("hidden after the app is opened again", emptyList<String>(), said()); assertEquals(before, list())
+        // One more brings the notice back.
+        store.rows[now + 2 * year] = Reading(now + 2 * year, 70.0, null, ReadingSource.IMPORTED); start(store)
+        assertTrue(said().single().startsWith("2 stored readings were set aside")); assertEquals(3, list().size)
+        ReadingRepository.hideWronglyDated(); assertEquals(emptyList<String>(), said())
+        // The sensor's comes by itself when the clock gets there, hidden or not.
+        pass(61 * min); start(store); assertEquals(2, list().size); assertTrue(ReadingRepository.readings.value.any { it.mgdl == 90.0 })
+    }
+
+    @Test fun wronglyDated_hidingDoesNotHideThatTheClockIsWrongNow() {
+        val truth = now; now -= 60 * min; start(); Sensor(truth).live(5.0); broadcast(100.0, now + 60 * min)
+        ReadingRepository.hideWronglyDated()
+        val said = notices(SourceCheck.State.ON, ReadingRepository.ahead.value)
+        assertTrue(said.any { "disagree by about 60 minutes" in it }); assertTrue(said.any { "not accepted" in it })
+    }
+
+    // ---------- how much of the day a figure rests on ----------
+
+    @Test fun timeInRange_saysHowMuchOfTheDayItRestsOn() {
+        fun text() = coveredText(today().used, now)
+        noon(); start(); assertNull(text())
+        sensor(100.0); assertEquals("one reading says 100% in range", 100, Glucose.stats(today().used).tirPercent); assertEquals("From readings covering less than 1% of the day so far", text())
+        pass(60 * min); assertEquals("15 minutes of 13 hours", "From readings covering 1% of the day so far", text())
+        // Readings each minute for 6 hours, up to 18:00, with another app on top: only what the figure uses counts.
+        noon(); start(); repeat(360) { sensor(100.0 + it % 7); pass(min) }; assertEquals("From readings covering 33% of the day so far", text())
+        for (k in 0..300) { broadcast(100.0, now); pass(min) }
+        assertEquals("the sensor's 6 hours and 14 minutes of 23 hours and 1", "From readings covering 27% of the day so far", text())
+        // Each 5 minutes from midnight: all of it. Yesterday's do not count.
+        noon(); now -= 13 * 60 * min; start(); repeat(13 * 12) { sensor(100.0); pass(5 * min) }; assertEquals("From readings covering 100% of the day so far", text())
+    }
+
+    @Test fun covered_isNeverMoreThanThereIs() {
+        val day = 24 * 60 * min
+        assertEquals("gaps count for 15 minutes only", 25, Glucose.coveredPercent((0 until 24L).map { Reading(it * 60 * min, 100.0) }, 0L, day))
+        assertEquals("rounded down", 99, Glucose.coveredPercent(listOf(Reading(1L, 1.0), Reading(10 * min, 1.0)), 0L, 20 * min))
+        assertEquals("in any order, twice the same", 50, Glucose.coveredPercent(listOf(Reading(20 * min, 1.0), Reading(0L, 1.0), Reading(0L, 1.0)), 0L, 60 * min))
+        assertNull(Glucose.coveredPercent(emptyList(), 0L, day)); assertNull(Glucose.coveredPercent(listOf(Reading(5L, 1.0)), 5L, 5L))
     }
 
     // ---------- small corrections of the clock, time zones and daylight saving ----------
