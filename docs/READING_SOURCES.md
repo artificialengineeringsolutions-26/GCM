@@ -45,7 +45,7 @@ A refused app that Android names appears with an **Allow** button. The check use
 | Notification | The same words. The sensor's last number is gone, and another app's number is never there | The same |
 
 - It is known after a restart too: the last reading is looked up in all that is stored, however old.
-- Someone who only uses another app never sees it. Someone who changed from a sensor on this phone to another app **does**, until the sensor's readings are cleaned up.
+- Someone who only uses another app never sees it. Someone who changed from a sensor on this phone to another app **does**, until they say that they use no sensor any more (below), or the sensor's readings are cleaned up.
 - After a clock set back by more than 5 minutes, the time of the last reading cannot be told. Then it says "No reading from the sensor since this phone's clock was changed".
 - There is no sound and no alarm. The notification looks at the time each minute, and when the screen goes on. While the phone sleeps it can be late.
 
