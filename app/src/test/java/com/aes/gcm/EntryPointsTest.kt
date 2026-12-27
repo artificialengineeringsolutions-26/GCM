@@ -332,7 +332,7 @@ class EntryPointsTest {
         now -= 60 * min; ReadingRepository.checkClock()
         assertNull(screen().value); pass(min); broadcast(80.0, now); assertEquals("80", screen().value)
         for (k in 1..12) { pass(30 * sec); assertEquals("80", screen().value) }
-        assertTrue("those up to 5 minutes later stay stored", ReadingRepository.ahead.value.setAside < 60)
+        assertEquals("of 59 later ones, those up to 5 minutes later stay stored", 54, ReadingRepository.ahead.value.setAside)
     }
 
     @Test fun historyFromTheSensor_afterTheClockWasSetBack_keepsEveryRecordAndItsSpacing() {
