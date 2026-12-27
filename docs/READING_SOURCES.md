@@ -36,37 +36,45 @@ A refused app that Android names appears with an **Allow** button. The check use
 
 **Fresh** is the app's own rule, the same everywhere: not later than now, and not older than **15 minutes** (`Glucose.STALE_MS`). The notification carries sensor readings only.
 
-The chart and Time in Range still use the readings of **all** sources, and the chart does not mark which is which.
+**The chart's figures and Time in Range** go by the period they cover (3, 8, 12 or 24 hours, or today):
 
-## 4. Readings dated later than the phone's clock
+- The sensor gave at least one reading in the period: only the sensor's readings are used. The others are left out, the screen says how many, and the chart draws them apart as grey rings with a legend. The finger cannot pick them.
+- It gave none: the readings there are, and the screen says "Rests on readings from another app, not on the sensor", or "imported".
 
-One rule for every way in (`ReadingTime`). The tolerance is **5 minutes**.
+## 4. Readings from outside the app, dated later than the phone's clock
+
+This rule (`ReadingTime`) is for another app and for imports. **It never applies to a reading this phone took from the sensor**, see section 5. The tolerance is **5 minutes**.
 
 | Reading | What happens |
 |---|---|
 | More than 5 minutes ahead | Not accepted and not kept. The screen says how many, and to check the phone's date and time |
 | Up to 5 minutes ahead | Kept, but not shown before its own time has come |
 | Already stored, more than 5 minutes ahead | Set aside: kept, not shown, and the screen says so. The user can open the list: time, value, source, and why |
-| From the sensor, up to 5 minutes ahead | Dated now, so it shows at once. The value is not touched. (The reader itself drops anything over 2 minutes ahead, as before) |
 
 When a sensor reading and one from another source are less than 30 seconds apart, the sensor's is kept.
 
-## 5. When the phone's clock is wrong
+## 5. The sensor and a wrong phone clock
+
+**Where a sensor reading's time comes from.** The sensor counts its own running time. Added to its start time, that gives the sensor's time. A live reading uses it when it is within 5 minutes of the phone's clock, and the phone's clock otherwise. It is never dated later than now, because it was taken by now. Older records from the sensor's memory are dated back from the live one.
 
 | Clock | What happens |
 |---|---|
+| Up to 2 minutes apart from the sensor | Normal, no message |
+| More than 2 minutes apart, behind or ahead | **Every sensor reading still shows.** The screen says by how much the phone and the sensor disagree, and to check the date and time. So does the notification, in short |
+| Set back | Nothing stored counts as current until a new reading comes, because a reading from yesterday at this hour would pass for the current one. Sensor readings later than the clock stay stored, and the screen says how many. They are back by themselves when the clock is right |
 | Set ahead | Old readings go stale. New sensor readings show. Nothing is deleted |
-| Set back | Readings later than the clock are set aside. Nothing stored counts as current until a new reading comes, because a reading from yesterday at this hour would pass for the current one |
-| Corrected again | The list of readings set aside offers to put back those whose time has come. The app never does this by itself, because a made-up reading would come back too |
 
-- **How a clock change is seen while the app runs:** the clock moved by over a minute more, or less, than the time that really passed since the last look. The phone counts that time apart from its clock.
-- **How a clock that is behind is seen at start:** a stored reading is more than 5 minutes later than the clock. A made-up reading from an older build looks the same, so then the screen shows dashes until the next real reading.
+- The message compares two clocks and cannot tell which one is wrong. If the start time that Ottai gives for a sensor is off, the message shows although the phone is right. `[VERIFY with a live sensor]`
+- **How a clock change is seen while the app runs:** the clock moved by over 10 seconds more, or less, than the time that really passed since the last look. The phone counts that time apart from its clock.
+- **How a clock that is behind is seen at start:** a stored sensor reading is later than the clock, or one from outside by more than 5 minutes.
+- A reading that was stored with a time later than the clock is never taken for the current one afterwards, only drawn in the chart. After a correction the screen can show dashes until the next reading, about a minute.
 - **Clean-up does not trust the clock.** A clock that jumps ahead leaves a gap of days without readings. So the app counts days that **hold** readings. A reading is deleted only when 97 later days hold readings, and it is over 90 days older than the newest. The 7 spare days cover a wrong clock: only readings on more than 7 wrong dates could bring a deletion forward, by a day for each. Someone with few readings keeps them for longer.
 
 ## 6. What this does not do
 
-- With the switch off, a made-up reading dated **now** is still accepted. It is the main number only when the sensor has no fresh reading, and then it says "From another app" or "Imported". It is in the chart and in Time in Range.
+- With the switch off, a made-up reading dated **now** is still accepted. It is the main number only when the sensor has no fresh reading, and then it says "From another app" or "Imported". In a period with sensor readings it is in no figure.
 - An allowed app can send anything.
 - Two readings from other sources, less than 30 seconds apart: the first one stays.
-- With the clock 2 to 5 minutes behind, the reader drops live sensor readings without a message, as before.
+- Sensor readings taken while the clock was wrong keep the wrong time, so for that stretch the chart is out by as much.
+- A record from the sensor's memory that comes before the first live reading of a sensor whose start is unknown has no time and cannot be stored. The app asks for the memory only after a live reading.
 - The list of readings set aside has no way to delete them.
