@@ -54,9 +54,9 @@ A refused app that Android names appears with an **Allow** button. The check use
 
 | Sign | The app takes it that |
 |---|---|
-| The user said that no sensor is used, and none was set up after that | There is none |
+| The user said that no sensor is used, and none was set up or started after that | There is none |
 | Readings from a sensor are stored, or were noted | There is one |
-| A sensor is set up on this phone, with or without a reading from it | There is one, from that moment |
+| A sensor is set up on this phone, or the user taps **Start reading**, with or without a reading from it | There is one, from that moment. A restart of the phone does not count as a tap |
 | The rest of the note | As noted |
 | Readings from other apps are stored, and nothing was noted (an older version) | There is none |
 | Nothing at all: the first start | **It asks** (below) |

@@ -72,7 +72,7 @@ fun DirectSensorCard() {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val btOk = result[Manifest.permission.BLUETOOTH_CONNECT] ?: result[Manifest.permission.ACCESS_FINE_LOCATION] ?: true
         if (btOk || hasBluetoothPermission(ctx)) {
-            SensorService.start(ctx)
+            SensorService.startByTheUser(ctx)
             running = true
         } else {
             message = "GCM Reader needs the Nearby devices permission to talk to the sensor."
@@ -140,7 +140,7 @@ fun DirectSensorCard() {
                 if (sensorId != null && !running) {
                     Button(onClick = {
                         if (hasBluetoothPermission(ctx)) {
-                            SensorService.start(ctx); running = true
+                            SensorService.startByTheUser(ctx); running = true
                         } else {
                             launcher.launch(permissions)
                         }
@@ -160,7 +160,7 @@ fun DirectSensorCard() {
                             if (f.ok) {
                                 val changed = f.sensorId != sensorId
                                 sensorId = f.sensorId
-                                if (changed && running) { SensorService.stop(ctx); SensorService.start(ctx) }
+                                if (changed && running) { SensorService.stop(ctx); SensorService.startByTheUser(ctx) }
                             }
                             if (!OttaiSetup.isSignedIn(ctx)) signedIn = false
                             busy = false
@@ -220,7 +220,7 @@ fun DirectSensorCard() {
                         confirmFor = null
                         showNew = false
                         if (running) SensorService.stop(ctx)
-                        if (hasBluetoothPermission(ctx)) { SensorService.start(ctx); running = true } else launcher.launch(permissions)
+                        if (hasBluetoothPermission(ctx)) { SensorService.startByTheUser(ctx); running = true } else launcher.launch(permissions)
                     }) { Text("Start sensor") }
                 },
                 dismissButton = { TextButton(onClick = { confirmFor = null }) { Text("Not now") } },

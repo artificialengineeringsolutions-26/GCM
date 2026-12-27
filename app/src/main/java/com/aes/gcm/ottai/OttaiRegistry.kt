@@ -47,6 +47,7 @@ object OttaiRegistry {
     }
 
     private const val PREFS_NAME = "ottai"
+    private const val SET_UPS = "sensor_set_ups"
     private const val CN_COMMON_DEVICE_ID_LENGTH = 32
     private const val CN_COMMON_DEVICE_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -180,14 +181,20 @@ object OttaiRegistry {
     /** The sensor GCM Reader reads: canonical 12-hex id and the Android BLE address. */
     fun saveCurrentSensor(c: Context, sensorId: String?, address: String?) {
         val sets = sensorSetUps(c) + if (sensorId.isNullOrBlank()) 0 else 1
-        prefs(c).edit().putString("current_sensor", sensorId).putString("current_address", address).putInt("sensor_set_ups", sets).apply()
+        prefs(c).edit().putString("current_sensor", sensorId).putString("current_address", address).putInt(SET_UPS, sets).apply()
         // From now on this phone has a sensor, before its first reading too.
+        ReadingRepository.sensorWasSetUp()
+    }
+
+    /** The user tapped to start reading the sensor that is set up here. That counts like setting it up again. */
+    fun sensorStartedByTheUser(c: Context) {
+        prefs(c).edit().putInt(SET_UPS, sensorSetUps(c) + 1).apply()
         ReadingRepository.sensorWasSetUp()
     }
 
     /** How many times a sensor was set up on this phone. Older versions did not count: then 1 when there is one. */
     fun sensorSetUps(c: Context): Int =
-        maxOf(runCatching { prefs(c).getInt("sensor_set_ups", 0) }.getOrDefault(0), if (runCatching { loadCurrentSensorId(c) }.getOrNull() == null) 0 else 1)
+        maxOf(runCatching { prefs(c).getInt(SET_UPS, 0) }.getOrDefault(0), if (runCatching { loadCurrentSensorId(c) }.getOrNull() == null) 0 else 1)
     fun loadCurrentSensorId(c: Context): String? = prefs(c).getString("current_sensor", null)?.takeIf { it.isNotBlank() }
     fun loadCurrentAddress(c: Context): String? = prefs(c).getString("current_address", null)?.takeIf { it.isNotBlank() }
 }

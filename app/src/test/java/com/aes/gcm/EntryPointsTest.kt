@@ -628,6 +628,28 @@ class EntryPointsTest {
         }
     }
 
+    @Test fun startReadingAgain_afterNoSensor_marksAtOnce() {
+        for (hadReadings in listOf(true, false)) for (killed in listOf(false, true)) {
+            val what = "readings $hadReadings, killed $killed"; val p = FakePhone(); noon(); open(p, MemoryStore()); setUp(p); if (hadReadings) sensor(50.0)
+            pass(60 * min); ReadingRepository.noSensorAnyMore(); send(p, 100.0); fullSize(what, "100")
+            now += 20_000; elapsed = 20_000; boot++; open(p, store); send(p, 101.0); fullSize("$what: a restart is no word from the user", "101")
+            OttaiRegistry.sensorStartedByTheUser(p); if (killed) open(p, store)
+            for (k in 1..20) { onlyMarked("$what $k", "${100 + k}"); pass(min); send(p, 101.0 + k) }
+            sensor(52.0); assertNull(screen().stopped); assertEquals("52", screen().value)
+            ReadingRepository.noSensorAnyMore(); assertNull("and none again", screen().stopped)
+        }
+    }
+
+    /** The button and the service cannot run here, so this reads which of the two starts each of them calls. */
+    @Test fun startReading_everyTapCountsAsTheUsersWord_aRestartDoesNot() {
+        fun source(name: String) = java.io.File("src/main/java/com/aes/gcm/$name").readText()
+        val card = source("ui/DirectSensorCard.kt")
+        assertTrue(card.contains("SensorService.startByTheUser(")); assertFalse(card.contains("SensorService.start("))
+        val service = source("service/SensorService.kt"); val byTheUser = service.substring(service.indexOf("fun startByTheUser(")).substringBefore("fun start(")
+        assertTrue(byTheUser.contains("OttaiRegistry.sensorStartedByTheUser(ctx)")); assertTrue(byTheUser.contains(" start(ctx)"))
+        val boot = source("service/BootReceiver.kt"); assertTrue(boot.contains("SensorService.start(")); assertFalse(boot.contains("startByTheUser"))
+    }
+
     @Test fun sensorSetUp_afterAnEarlierOneWasGivenUp() {
         val p = FakePhone(); noon(); open(p, MemoryStore()); setUp(p); sensor(50.0); pass(24 * 60 * min); ReadingRepository.noSensorAnyMore(); send(p, 100.0); fullSize("given up", "100")
         setUp(p, "MADEUP000002"); onlyMarked("a new one", "100"); assertEquals("No reading from the sensor since 27 Dec 2026, 12:00, 1 day ago", screen().stopped)

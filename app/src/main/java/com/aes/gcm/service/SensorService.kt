@@ -43,6 +43,15 @@ class SensorService : Service() {
 
         fun isEnabled(ctx: Context) = ctx.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
+        /**
+         * For every tap that starts reading: from now on this phone has a sensor, also after "I no longer use a
+         * sensor". Not for a restart by the phone, which is no word from the user.
+         */
+        fun startByTheUser(ctx: Context) {
+            OttaiRegistry.sensorStartedByTheUser(ctx)
+            start(ctx)
+        }
+
         fun start(ctx: Context) {
             ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, true).apply()
             val i = Intent(ctx, SensorService::class.java)
