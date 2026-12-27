@@ -41,7 +41,7 @@ class EntryPointsTest {
     private fun pass(ms: Long) { now += ms; elapsed += ms }
     private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL)
     private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
-    private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender).onReceive(phone, FakeBroadcast(mgdl, time))
+    private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender) { now }.onReceive(phone, FakeBroadcast(mgdl, time))
     private fun json(vararg r: Pair<Double, Long>) = r.joinToString(",", "[", "]") { """{"date":${it.second},"sgv":${it.first},"type":"sgv"}""" }
     private fun importer(vararg r: Pair<Double, Long>) = HistoryImport({ settings.state == SourceCheck.State.OFF }) { Result.success(JugglucoHistory.read(json(*r), now)) }
 
@@ -99,6 +99,35 @@ class EntryPointsTest {
     @Test fun sensorSampleALittleAhead_showsAtOnce_withItsValueUntouched() {
         assertTrue(sensor(123.4, now + 90_000)!!.startsWith("123 mg/dL at "))
         assertEquals("123", screen().value); assertEquals(123.4, store.rows.values.single().mgdl, 0.0)
+    }
+
+    // ---------- a fresh sensor reading always wins ----------
+
+    /** A real 50 from the sensor every [everyMin] minutes and a made-up 100 every 10 seconds, looked at every 10 seconds. */
+    private fun hundredEveryTenSeconds(everyMin: Int, send: (Long) -> Unit) {
+        for (step in 0 until 6 * 60) {
+            if (step % (6 * everyMin) == 0) sensor(50.0)
+            send(now)
+            assertEquals("nothing was refused, so the test is a real one", 0, ReadingRepository.ahead.value.refused)
+            assertEquals("after ${step * 10} s", "50", screen().value)
+            assertEquals("From the sensor", screen().source)
+            pass(10_000)
+        }
+    }
+
+    @Test fun madeUpHundredEveryTenSeconds_neverReplacesTheSensor_byBroadcast() { for (m in listOf(1, 5, 15)) { start(); hundredEveryTenSeconds(m) { broadcast(100.0, it) } } }
+
+    @Test fun madeUpHundredEveryTenSeconds_neverReplacesTheSensor_byImport() { for (m in listOf(1, 5)) { start(); hundredEveryTenSeconds(m) { importer(100.0 to it).whenTheAppOpens() } } }
+
+    @Test fun anotherApp_isUsedOnlyWhenTheSensorReadingIsStale_andIsLabelled() {
+        sensor(50.0); pass(15 * min); broadcast(100.0, now)
+        assertEquals("15 minutes old is still fresh, as everywhere in the app", "50", screen().value)
+        pass(1); assertEquals("100", screen().value); assertEquals("From another app", screen().source)
+        sensor(49.0); assertEquals("49", screen().value); assertEquals("From the sensor", screen().source)
+    }
+
+    @Test fun madeUpReadingJustBeforeTheSensor_doesNotKeepItOut() {
+        broadcast(100.0, now); pass(10_000); sensor(50.0); assertEquals("50", screen().value); assertEquals(1, store.rows.size)
     }
 
     // ---------- a wrong clock, in either direction ----------
@@ -184,6 +213,6 @@ class EntryPointsTest {
     @Test fun sensor_isNeverRefusedByTheSwitch() { settings.choose(true); sensor(50.0); assertEquals("50", screen().value) }
 
     @Test fun wrongAction_isIgnored() {
-        ReceiverFrom(null).onReceive(phone, FakeBroadcast(110.0, now, "org.example.OTHER")); assertNull(screen().value)
+        ReceiverFrom(null) { now }.onReceive(phone, FakeBroadcast(110.0, now, "org.example.OTHER")); assertNull(screen().value)
     }
 }

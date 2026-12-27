@@ -12,9 +12,18 @@ object ReadingTime {
 
     fun isAhead(timeMs: Long, nowMs: Long): Boolean = timeMs > nowMs + TOLERANCE_MS
 
-    /** The newest reading that is not later than now, or null. [readings] may be in any order. */
-    fun current(readings: List<Reading>, nowMs: Long): Reading? =
-        readings.filter { it.timeMs <= nowMs }.maxByOrNull { it.timeMs }
+    /**
+     * The reading to show as the main number, or null. [readings] may be in any order.
+     *
+     * While the directly connected sensor has a reading that is not stale ([isStale], the app's own 15 minutes),
+     * the newest sensor reading is the one, whatever came in from another app since. Only without a fresh sensor
+     * reading is it the newest from any source.
+     */
+    fun current(readings: List<Reading>, nowMs: Long): Reading? {
+        val upToNow = readings.filter { it.timeMs <= nowMs }
+        val sensor = upToNow.filter { it.source == ReadingSource.SENSOR }.maxByOrNull { it.timeMs }
+        return if (!isStale(sensor, nowMs)) sensor else upToNow.maxByOrNull { it.timeMs }
+    }
 
     /** True when there is nothing to show as the current value: no reading, too old, or later than now. */
     fun isStale(reading: Reading?, nowMs: Long): Boolean =

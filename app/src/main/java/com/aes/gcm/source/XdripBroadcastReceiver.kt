@@ -27,6 +27,9 @@ open class XdripBroadcastReceiver : BroadcastReceiver() {
     /** The sender as Android names it. Open only so that a test can stand in for Android. */
     internal open fun senderNamedByAndroid(): String? = if (Build.VERSION.SDK_INT >= 34) sentFromPackage else null
 
+    /** The phone's clock. Open for the same reason. */
+    internal open fun nowMs(): Long = System.currentTimeMillis()
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
         // Ask first, so that a refused message changes nothing: no reading, no source name, no sensor day.
@@ -38,7 +41,7 @@ open class XdripBroadcastReceiver : BroadcastReceiver() {
             return
         }
         ReadingRepository.init(context)
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         val time = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
         if (ReadingTime.isAhead(time, now)) {
             // Nothing else in the message is used either. The screen tells the user.

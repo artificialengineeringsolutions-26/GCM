@@ -73,7 +73,8 @@ internal class FakeBroadcast(private val mgdl: Double, private val time: Long, p
     }
 }
 
-/** The real receiver. Only the name that Android would give is made up. */
-internal class ReceiverFrom(private val sender: String?) : XdripBroadcastReceiver() {
+/** The real receiver. Only the name that Android would give, and the clock, are set by the test. */
+internal class ReceiverFrom(private val sender: String?, private val clock: () -> Long) : XdripBroadcastReceiver() {
+    override fun nowMs() = clock()
     override fun senderNamedByAndroid() = sender
 }
