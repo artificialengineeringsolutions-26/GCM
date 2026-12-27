@@ -15,11 +15,11 @@ internal fun notices(state: SourceCheck.State, ahead: ReadingRepository.Ahead): 
     }
     if (ahead.setAside > 0) add(
         "${count(ahead.setAside, "stored reading was", "stored readings were")} set aside and not shown: " +
-            "the time on them is later than this phone's clock. Check the phone's date and time.",
+            "dated later than this phone's clock. Check the phone's date and time.",
     )
     if (ahead.refused > 0) add(
         "${count(ahead.refused, "new reading was", "new readings were")} not accepted: " +
-            "the time on them is later than this phone's clock. Check the phone's date and time.",
+            "dated later than this phone's clock. Check the phone's date and time.",
     )
 }
 
