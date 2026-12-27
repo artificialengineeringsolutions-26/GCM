@@ -14,8 +14,9 @@ data class Shown(
     val source: String?,
 )
 
-fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit): Shown {
-    val newest = ReadingTime.current(readings, nowMs)
+/** [fromMs]: see [ReadingTime.current]. */
+fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long = 0L): Shown {
+    val newest = ReadingTime.current(readings, nowMs, fromMs)
     val now = newest?.takeUnless { ReadingTime.isStale(it, nowMs) }
     return Shown(
         value = now?.let { Glucose.format(it.mgdl, unit) },

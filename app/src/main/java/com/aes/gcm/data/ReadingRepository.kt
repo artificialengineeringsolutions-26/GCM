@@ -44,6 +44,10 @@ object ReadingRepository {
     val readings: StateFlow<List<Reading>> = _readings.asStateFlow()
     private val _ahead = MutableStateFlow(Ahead())
     val ahead: StateFlow<Ahead> = _ahead.asStateFlow()
+    private val _currentFrom = MutableStateFlow(0L)
+
+    /** Only readings dated from here on may be the current one. 0 unless the clock seems to have been set back. */
+    val currentFrom: StateFlow<Long> = _currentFrom.asStateFlow()
 
     @Synchronized
     fun init(context: Context) {
@@ -56,6 +60,7 @@ object ReadingRepository {
         this.elapsed = elapsed
         io = { it() }
         refusedTimes.clear()
+        lookedAtMs = 0L
         open(store)
     }
 
@@ -64,12 +69,23 @@ object ReadingRepository {
         io { load(s) }
     }
 
-    /** Reads the stored readings. The ones later than the clock are set aside first, and never reach the screen. */
+    /**
+     * Reads the stored readings. The ones later than the clock are set aside first, and never reach the screen.
+     *
+     * A reading later than the clock can also mean that the clock is behind: it was set back while the app ran, or
+     * before it started. Then a reading from yesterday at this hour would pass for the current one. So nothing
+     * stored counts as current until a new reading has come, and everything later than now is set aside.
+     */
     private fun load(s: ReadingStore) {
         val now = clock()
+        val setBack = lookedAtMs > 0L && ReadingTime.clockWasSetBack(lookedAtMs, lookedAtElapsedMs, now, elapsed())
+        val stored = s.newestUpTo(Long.MAX_VALUE) ?: 0L
+        val aside = s.setAsideTimes().maxOrNull() ?: 0L
+        val behind = stored > (if (setBack) now else now + ReadingTime.TOLERANCE_MS) || ReadingTime.isAhead(aside, now)
+        _currentFrom.value = if (behind) now else 0L
         lookedAtMs = now
         lookedAtElapsedMs = elapsed()
-        s.setAsideLaterThan(now + ReadingTime.TOLERANCE_MS)
+        s.setAsideLaterThan(if (behind) now else now + ReadingTime.TOLERANCE_MS)
         // Counted back from the newest reading, so a clock that runs ahead cannot delete everything.
         s.newestUpTo(now)?.let { s.deleteOlderThan(it - KEEP_MS) }
         _readings.value = s.since(now - WINDOW_MS)
@@ -122,7 +138,7 @@ object ReadingRepository {
                 if (clockChanged()) load(s)
                 val now = clock()
                 val before = _readings.value
-                val merged = merge(before, incoming, now - WINDOW_MS, now)
+                val merged = merge(before, incoming, now - WINDOW_MS, now, _currentFrom.value)
                 val old = identitySet(before)
                 val kept = identitySet(merged)
                 val replaced = before.filter { it !in kept && it.timeMs >= now - WINDOW_MS }
@@ -147,13 +163,16 @@ object ReadingRepository {
     /**
      * Merge [incoming] into the sorted list [current], dropping near-duplicates, old readings and readings later
      * than [nowMs]. When two readings are close together the first one stays, except that a reading from the
-     * directly connected sensor takes the place of one that came through another app.
+     * directly connected sensor takes the place of one that came through another app. After the clock was set
+     * back ([fromMs]), a new reading is not taken for the same one as a reading stored before that.
      */
-    internal fun merge(current: List<Reading>, incoming: List<Reading>, cutoffMs: Long, nowMs: Long): List<Reading> {
+    internal fun merge(current: List<Reading>, incoming: List<Reading>, cutoffMs: Long, nowMs: Long, fromMs: Long = 0L): List<Reading> {
         val out = current.filter { it.timeMs >= cutoffMs }.toMutableList()
         for (r in incoming.sortedBy { it.timeMs }) {
             if (r.timeMs < cutoffMs || r.mgdl.isNaN() || r.mgdl <= 0.0 || ReadingTime.isAhead(r.timeMs, nowMs)) continue
-            val near = out.filter { kotlin.math.abs(it.timeMs - r.timeMs) < SAME_READING_MS }
+            val near = out.filter {
+                kotlin.math.abs(it.timeMs - r.timeMs) < SAME_READING_MS && (it.timeMs >= fromMs || r.timeMs < fromMs)
+            }
             if (near.isNotEmpty() && (r.source != ReadingSource.SENSOR || near.any { it.source == ReadingSource.SENSOR })) continue
             out.removeAll { n -> near.any { it === n } }
             out += r

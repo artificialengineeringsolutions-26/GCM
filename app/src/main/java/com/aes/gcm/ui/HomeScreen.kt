@@ -94,8 +94,9 @@ fun HomeScreen() {
     // A new reading is at most as late as now, so look at the clock again when the list changes.
     LaunchedEffect(readings) { now = System.currentTimeMillis() }
 
-    val latest = ReadingTime.current(readings, now)
-    val top = shown(readings, now, unit)
+    val currentFrom by ReadingRepository.currentFrom.collectAsStateWithLifecycle()
+    val latest = ReadingTime.current(readings, now, currentFrom)
+    val top = shown(readings, now, unit, currentFrom)
     val todayStats = Glucose.stats(Glucose.today(readings, now))
 
     Column(

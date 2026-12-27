@@ -39,7 +39,7 @@ class EntryPointsTest {
     private fun start(vararg stored: Reading) = start(MemoryStore(stored.toList()))
     private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }) }
     private fun pass(ms: Long) { now += ms; elapsed += ms }
-    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL)
+    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value)
     private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
     private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender) { now }.onReceive(phone, FakeBroadcast(mgdl, time))
     private fun json(vararg r: Pair<Double, Long>) = r.joinToString(",", "[", "]") { """{"date":${it.second},"sgv":${it.first},"type":"sgv"}""" }
@@ -149,6 +149,24 @@ class EntryPointsTest {
         ReadingRepository.putBack()
         assertEquals("90", screen().value); assertEquals(ReadingRepository.Ahead(), ReadingRepository.ahead.value)
     }
+
+    /** Two days of real readings of 180, one a minute. Then the clock is set back a day, and the sensor says 50. */
+    private fun clockSetBackADay(restart: Boolean) {
+        val s = MemoryStore((0..2880L).map { Reading(now - it * min, 180.0, null, ReadingSource.SENSOR) }); start(s)
+        assertEquals("180", screen().value)
+        now -= 24 * 60 * min + 20_000
+        if (restart) { elapsed = 5_000; start(s) } else ReadingRepository.checkClock()
+        assertNull("yesterday's reading is not the current one", screen().value)
+        for (step in 0 until 30) {
+            if (step % 6 == 0) sensor(50.0)
+            assertEquals("after ${step * 10} s", "50", screen().value); pass(10_000)
+        }
+        now += 24 * 60 * min + 20_000; ReadingRepository.checkClock(); ReadingRepository.putBack()
+        assertEquals("no real reading is lost", 2881, store.rows.values.count { it.mgdl == 180.0 })
+    }
+
+    @Test fun clockSetBack_whileTheAppRuns() = clockSetBackADay(restart = false)
+    @Test fun clockSetBack_beforeTheAppStarts() = clockSetBackADay(restart = true)
 
     @Test fun putBack_leavesAReadingThatIsStillAhead() {
         start(Reading(now + year, 100.0)); ReadingRepository.putBack()

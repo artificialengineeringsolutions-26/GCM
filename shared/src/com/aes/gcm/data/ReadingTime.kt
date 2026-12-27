@@ -18,9 +18,12 @@ object ReadingTime {
      * While the directly connected sensor has a reading that is not stale ([isStale], the app's own 15 minutes),
      * the newest sensor reading is the one, whatever came in from another app since. Only without a fresh sensor
      * reading is it the newest from any source.
+     *
+     * [fromMs]: after the clock was set back, readings stored before that may carry any time of day. Only what is
+     * dated from then on can be current.
      */
-    fun current(readings: List<Reading>, nowMs: Long): Reading? {
-        val upToNow = readings.filter { it.timeMs <= nowMs }
+    fun current(readings: List<Reading>, nowMs: Long, fromMs: Long = 0L): Reading? {
+        val upToNow = readings.filter { it.timeMs in fromMs..nowMs }
         val sensor = upToNow.filter { it.source == ReadingSource.SENSOR }.maxByOrNull { it.timeMs }
         return if (!isStale(sensor, nowMs)) sensor else upToNow.maxByOrNull { it.timeMs }
     }
@@ -35,6 +38,10 @@ object ReadingTime {
      */
     fun clockWasChanged(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
         kotlin.math.abs((nowMs - wasNowMs) - (elapsedMs - wasElapsedMs)) > 60_000L
+
+    /** [clockWasChanged], and it now shows an earlier time than it should. */
+    fun clockWasSetBack(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
+        (nowMs - wasNowMs) - (elapsedMs - wasElapsedMs) < -60_000L
 }
 
 /** Where a reading came from, in the few words shown beside it. */
