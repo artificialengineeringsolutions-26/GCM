@@ -85,11 +85,20 @@ object ReadingRepository {
      * A reading later than the clock can also mean that the clock is behind: it was set back while the app ran, or
      * before it started. Then a reading from yesterday at this hour would pass for the current one. So nothing
      * stored counts as current until a new reading has come, and everything later than now stays off the screen.
-     * What other apps sent is set aside. What the sensor gave stays where it is, and is back when the clock is right.
+     * What the sensor gave stays where it is, and is back when the clock is right. What other apps sent is set aside
+     * when it is later than the tolerance allows, never for less.
+     *
+     * A clock set back by no more than the tolerance is an ordinary correction. See [correct].
      */
     private fun load(s: ReadingStore) {
         val now = clock()
-        val setBack = lookedAtMs > 0L && ReadingTime.clockWasSetBack(lookedAtMs, lookedAtElapsedMs, now, elapsed())
+        // After a restart of the app the last look is read back. After a restart of the phone the count since its
+        // start is lower than the time that passed, which never looks like a clock set back.
+        if (lookedAtMs == 0L) s.lastLook()?.let { lookedAtMs = it.first; lookedAtElapsedMs = it.second }
+        val backBy = if (lookedAtMs > 0L) ReadingTime.setBackBy(lookedAtMs, lookedAtElapsedMs, now, elapsed()) else 0L
+        val small = backBy in 1..(ReadingTime.TOLERANCE_MS + ReadingTime.JITTER_MS)
+        if (small) correct(s, now, backBy)
+        val setBack = backBy > 0L && !small
         val stored = s.newestUpTo(Long.MAX_VALUE) ?: 0L
         val aside = s.setAside().maxOfOrNull { it.reading.timeMs } ?: 0L
         val waiting = s.sensorLaterThan(now + ReadingTime.JITTER_MS)
@@ -97,11 +106,26 @@ object ReadingRepository {
         _currentFrom.value = if (behind) now - 1_000L else 0L
         lookedAtMs = now
         lookedAtElapsedMs = elapsed()
-        s.setAsideLaterThan(if (behind) now else now + ReadingTime.TOLERANCE_MS, now)
+        s.noteLook(lookedAtMs, lookedAtElapsedMs)
+        s.setAsideLaterThan(now + ReadingTime.TOLERANCE_MS, now)
         if (behind) s.markDoubtful(s.since(_currentFrom.value).map { it.timeMs })
         cleanUp(s, now)
         _readings.value = s.since(now - WINDOW_MS).filter { !behind || it.timeMs <= now }
         publishAhead(s, now)
+    }
+
+    /**
+     * The clock was set back a little. What was taken in the last minutes by the clock as it was then is now dated
+     * later than now, although it is older than now. For each source with such a reading, the readings since the
+     * last look at the clock move back by the same amount. So the last one stays the current one, at its true age,
+     * and a new one is newer. A source that dates its readings by a clock of its own has none later than now, and
+     * keeps its times.
+     */
+    private fun correct(s: ReadingStore, now: Long, backBy: Long) {
+        for ((source, later) in s.since(now).filterNot { it.doubtfulTime }.groupBy { it.source }) {
+            if (later.all { ReadingTime.isAhead(it.timeMs, now + ReadingTime.JITTER_MS) }) continue
+            s.moveBack(source, minOf(lookedAtMs, now - backBy), backBy)
+        }
     }
 
     /**

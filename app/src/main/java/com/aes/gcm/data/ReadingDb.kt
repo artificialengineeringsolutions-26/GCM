@@ -20,7 +20,11 @@ internal class ReadingDb(context: Context) :
                 "CREATE TABLE IF NOT EXISTS set_aside (" +
                     "time_ms INTEGER PRIMARY KEY, mgdl REAL NOT NULL, trend TEXT, source TEXT NOT NULL DEFAULT '', clock_ms INTEGER NOT NULL DEFAULT 0)"
             )
+            // One test build made this table without the last column. Without it nothing could be set aside.
+            val columns = db.rawQuery("SELECT * FROM set_aside LIMIT 0", null).use { it.columnNames.toList() }
+            if ("clock_ms" !in columns) db.execSQL("ALTER TABLE set_aside ADD COLUMN clock_ms INTEGER NOT NULL DEFAULT 0")
             db.execSQL("CREATE TABLE IF NOT EXISTS doubtful (time_ms INTEGER PRIMARY KEY)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS last_look (id INTEGER PRIMARY KEY, clock_ms INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)")
         }
     }
 
@@ -83,6 +87,17 @@ internal class ReadingDb(context: Context) :
         for (t in timesMs) writableDatabase.delete("readings", "time_ms = ?", arrayOf(t.toString()))
     }
 
+    override fun moveBack(source: String, fromMs: Long, byMs: Long) = inOneStep { db ->
+        val times = ArrayList<Long>()
+        db.rawQuery("SELECT time_ms FROM readings WHERE source = ? AND time_ms >= ? AND time_ms NOT IN (SELECT time_ms FROM doubtful) ORDER BY time_ms", arrayOf(source, fromMs.toString()))
+            .use { while (it.moveToNext()) times += it.getLong(0) }
+        for (t in times) {
+            var to = t - byMs
+            while (db.rawQuery("SELECT 1 FROM readings WHERE time_ms = ?", arrayOf(to.toString())).use { it.moveToFirst() }) to++
+            db.execSQL("UPDATE readings SET time_ms = ? WHERE time_ms = ?", arrayOf<Any>(to, t))
+        }
+    }
+
     override fun newestUpTo(limitMs: Long): Long? =
         readableDatabase.rawQuery("SELECT MAX(time_ms) FROM readings WHERE time_ms <= ?", arrayOf(limitMs.toString()))
             .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
@@ -132,6 +147,13 @@ internal class ReadingDb(context: Context) :
     }
 
     /** Copies and deletes in one step, so a reading is never lost between the two tables. */
+    override fun lastLook(): Pair<Long, Long>? =
+        readableDatabase.rawQuery("SELECT clock_ms, elapsed_ms FROM last_look WHERE id = 1", null)
+            .use { if (it.moveToFirst()) it.getLong(0) to it.getLong(1) else null }
+
+    override fun noteLook(clockMs: Long, elapsedMs: Long) =
+        writableDatabase.execSQL("INSERT OR REPLACE INTO last_look (id, clock_ms, elapsed_ms) VALUES (1, ?, ?)", arrayOf<Any>(clockMs, elapsedMs))
+
     private fun inOneStep(work: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase
         db.beginTransaction()

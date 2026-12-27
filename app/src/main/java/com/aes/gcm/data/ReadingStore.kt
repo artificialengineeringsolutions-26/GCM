@@ -8,6 +8,9 @@ internal interface ReadingStore {
     fun since(fromMs: Long): List<Reading>
     fun insert(readings: List<Reading>)
     fun delete(timesMs: List<Long>)
+
+    /** Dates the readings of [source] from [fromMs] on earlier by [byMs]. None is lost: one that would meet another moves on by a millisecond. Not those marked doubtful. */
+    fun moveBack(source: String, fromMs: Long, byMs: Long)
     fun deleteOlderThan(cutoffMs: Long)
 
     /** The newest stored time that is not later than [limitMs]. */
@@ -31,6 +34,10 @@ internal interface ReadingStore {
      */
     fun setAsideLaterThan(limitMs: Long, clockMs: Long)
     fun setAside(): List<SetAside>
+
+    /** What the phone's clock and the time since the phone was started said at the last look, or null. It outlives the app. */
+    fun lastLook(): Pair<Long, Long>?
+    fun noteLook(clockMs: Long, elapsedMs: Long)
 
     /** Moves readings that were set aside and are not later than [limitMs] back. A reading already there wins. */
     fun putBack(limitMs: Long)

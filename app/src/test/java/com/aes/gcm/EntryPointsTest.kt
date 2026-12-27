@@ -15,6 +15,7 @@ import com.aes.gcm.source.HistoryImport
 import com.aes.gcm.source.JugglucoHistory
 import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
+import com.aes.gcm.ui.ageText
 import com.aes.gcm.ui.asideLines
 import com.aes.gcm.ui.notices
 import com.aes.gcm.ui.shown
@@ -158,6 +159,13 @@ class EntryPointsTest {
         }
     }
 
+    @Test fun disagreement_isToldAboveTwoMinutes_notAtTwo() {
+        for ((off, told) in listOf(119_000L to false, 120_000L to false, 120_001L to true, 121_000L to true, 180_000L to true)) for (sign in listOf(-1, 1)) {
+            start(); DirectSensor.store(listOf(OttaiSample(now, 90.0, 1, clockOffMs = sign * off)), now)
+            assertEquals("$off", told, notices(SourceCheck.State.ON, ReadingRepository.ahead.value).any { "disagree by about ${if (off < 150_000) 2 else 3} minutes" in it })
+        }
+    }
+
     @Test fun clockSetWrongWhileReading_nothingIsLost_andTheWarningGoesWhenItIsRight() {
         for (off in listOf(-60, -10, -5, -3, -1, 1, 3, 5, 10, 60)) {
             start(); val x = Sensor(now)
@@ -169,6 +177,76 @@ class EntryPointsTest {
             assertFalse(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).any { "disagree" in it })
             assertEquals("clock $off", 10, store.rows.values.count { it.mgdl == 90.0 }); assertEquals("clock $off", 10, store.rows.values.count { Glucose.format(it.mgdl, Glucose.Unit.MGDL) == "54" })
         }
+    }
+
+    // ---------- small corrections of the clock, time zones and daylight saving ----------
+
+    private val sec = 1_000L
+    private fun nothingWasTakenAway(what: String, stored: Int) {
+        val a = ReadingRepository.ahead.value
+        assertEquals(what, 0, a.setAside); assertEquals(what, 0, a.waiting); assertEquals(what, 0, a.refused); assertEquals(what, stored, store.rows.size)
+        assertEquals("$what: no message", emptyList<String>(), notices(SourceCheck.State.ON, a).filter { "disagree" !in it })
+    }
+
+    @Test fun clockCorrectedBack_anotherAppOnly_keepsItsLastReadingInPlace() {
+        for (back in listOf(5 * sec, 11 * sec, min, 3 * min, 5 * min)) for (every in listOf(1, 5)) for (since in listOf(0L, 20 * sec, 50 * sec)) for (closed in listOf(false, true)) {
+            val what = "back ${back / sec} s, a reading every $every min, ${since / sec} s ago, app closed: $closed"
+            start(); repeat(12) { broadcast(100.0 + it, now); if (it < 11) pass(every * min) }
+            pass(since); now -= back; if (closed) start(store) else ReadingRepository.checkClock()
+            if (back > 10 * sec || since >= back) { assertEquals(what, "111", screen().value); assertEquals(what, ageText(since), screen().age) }
+            nothingWasTakenAway(what, 12)
+            pass(every * min - since); broadcast(120.0, now); assertEquals("$what: the next one shows at once", "120", screen().value)
+            start(store); assertEquals("$what: after a restart too", "120", screen().value); nothingWasTakenAway(what, 13)
+            assertEquals("$what: in their order", (100..111).map { it.toDouble() } + 120.0, store.rows.values.map { it.mgdl })
+        }
+    }
+
+    @Test fun clockCorrectedBack_sensorUser_keepsTheLastReadingInPlace() {
+        for (back in listOf(11 * sec, min, 3 * min, 5 * min)) for (wasFast in listOf(true, false)) for (closed in listOf(false, true)) {
+            val what = "back ${back / sec} s, app closed: $closed, the clock was ${if (wasFast) "fast and is now right" else "right and is now slow"}"
+            start(); val x = Sensor(now); if (wasFast) now += back
+            repeat(12) { x.live(4.0 + it * 0.1); if (it < 11) x.minute() }
+            now -= back; if (closed) start(store) else ReadingRepository.checkClock()
+            assertEquals(what, Glucose.format(5.1f * 18.0, Glucose.Unit.MGDL), screen().value); assertEquals(what, "From the sensor", screen().source)
+            nothingWasTakenAway(what, 12)
+            x.minute(); assertEquals(1, x.live(3.0)); assertEquals("$what: the next one shows at once", "54", screen().value)
+            start(store); assertEquals("$what: after a restart too", "54", screen().value); nothingWasTakenAway(what, 13)
+        }
+    }
+
+    @Test fun timeZoneAndDaylightSaving_changeNothing() {
+        val was = java.util.TimeZone.getDefault()
+        try {
+            // Sydney goes back an hour on 5 April 2026 at 3:00 (16:00 UTC the day before), and forward on 4 October at 2:00.
+            for (at in listOf(1_775_318_400_000L, 1_791_043_200_000L)) for (own in listOf(true, false)) for (travel in listOf("Australia/Sydney", "Africa/Cairo", "America/Los_Angeles")) {
+                java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Australia/Sydney"))
+                now = at - 10 * min; start(); val x = Sensor(now)
+                for (k in 0 until 20) {
+                    if (k == 10) { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(travel)); ReadingRepository.checkClock(); assertTrue(screen().value != null) }
+                    if (own) x.live(4.0 + k * 0.1) else broadcast(72.0 + k, now)
+                    assertEquals("$travel $k", if (own) Glucose.format((4.0 + k * 0.1).toFloat() * 18.0, Glucose.Unit.MGDL) else "${72 + k}", screen().value)
+                    x.minute()
+                }
+                nothingWasTakenAway("$travel, sensor $own", 20)
+            }
+        } finally { java.util.TimeZone.setDefault(was) }
+    }
+
+    @Test fun clockSetBackAnHour_thenAMinute_doesNotMakeOldReadingsCurrentAgain() {
+        for (own in listOf(true, false)) {
+            start(); val x = Sensor(now); repeat(90) { if (own) x.live(4.0) else broadcast(72.0, now); x.minute() }
+            now -= 60 * min; ReadingRepository.checkClock(); assertNull(screen().value)
+            now -= min; ReadingRepository.checkClock()
+            for (k in 0..40) { assertNull("sensor $own, $k", screen().value); pass(10 * sec); ReadingRepository.checkClock() }
+        }
+    }
+
+    @Test fun clockSetBackAnHour_stillShowsNoOldReadingAsCurrent() {
+        start(); repeat(90) { broadcast(100.0 + it, now); pass(min) }
+        now -= 60 * min; ReadingRepository.checkClock()
+        assertNull(screen().value); pass(min); broadcast(80.0, now); assertEquals("80", screen().value)
+        for (k in 1..12) { pass(30 * sec); assertEquals("80", screen().value) }
+        assertTrue("those up to 5 minutes later stay stored", ReadingRepository.ahead.value.setAside < 60)
     }
 
     @Test fun historyFromTheSensor_afterTheClockWasSetBack_keepsEveryRecordAndItsSpacing() {

@@ -22,6 +22,15 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     override fun markDoubtful(timesMs: List<Long>) { doubtful += timesMs }
     override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
+    private var look: Pair<Long, Long>? = null
+    override fun lastLook() = look
+    override fun noteLook(clockMs: Long, elapsedMs: Long) { look = clockMs to elapsedMs }
+    override fun moveBack(source: String, fromMs: Long, byMs: Long) {
+        for (r in rows.values.filter { it.source == source && it.timeMs >= fromMs && it.timeMs !in doubtful }) {
+            var to = r.timeMs - byMs; while (to in rows) to++
+            rows.remove(r.timeMs); rows[to] = r.copy(timeMs = to)
+        }
+    }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
     override fun newestUpTo(limitMs: Long) = rows.keys.filter { it <= limitMs }.maxOrNull()
     override fun startOfNthNewestDay(n: Int, limitMs: Long) = rows.keys.filter { it <= limitMs }.map { it / 86_400_000L }.distinct().sortedDescending().getOrNull(n - 1)?.times(86_400_000L)

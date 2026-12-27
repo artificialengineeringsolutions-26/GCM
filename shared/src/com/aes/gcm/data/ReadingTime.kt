@@ -52,9 +52,9 @@ object ReadingTime {
     fun clockWasChanged(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
         kotlin.math.abs((nowMs - wasNowMs) - (elapsedMs - wasElapsedMs)) > JITTER_MS
 
-    /** [clockWasChanged], and it now shows an earlier time than it should. */
-    fun clockWasSetBack(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Boolean =
-        (nowMs - wasNowMs) - (elapsedMs - wasElapsedMs) < -JITTER_MS
+    /** By how much the clock was set back between two looks, or 0 when it was not. Time zones do not count: they change no time-stamp. */
+    fun setBackBy(wasNowMs: Long, wasElapsedMs: Long, nowMs: Long, elapsedMs: Long): Long =
+        ((elapsedMs - wasElapsedMs) - (nowMs - wasNowMs)).let { if (it > JITTER_MS) it else 0L }
 }
 
 /** Where a reading came from, in the few words shown beside it. */
