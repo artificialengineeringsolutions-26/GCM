@@ -61,7 +61,7 @@ When a sensor reading and one from another source are less than 30 seconds apart
 
 - **How a clock change is seen while the app runs:** the clock moved by over a minute more, or less, than the time that really passed since the last look. The phone counts that time apart from its clock.
 - **How a clock that is behind is seen at start:** a stored reading is more than 5 minutes later than the clock. A made-up reading from an older build looks the same, so then the screen shows dashes until the next real reading.
-- **Clean-up does not trust the clock.** A clock that jumps ahead leaves a gap of days without readings. So the app counts days that **hold** readings. A reading is deleted only when 90 later days hold readings, and it is over 90 days older than the newest. Someone with few readings keeps them for longer than 90 days.
+- **Clean-up does not trust the clock.** A clock that jumps ahead leaves a gap of days without readings. So the app counts days that **hold** readings. A reading is deleted only when 97 later days hold readings, and it is over 90 days older than the newest. The 7 spare days cover a wrong clock: only readings on more than 7 wrong dates could bring a deletion forward, by a day for each. Someone with few readings keeps them for longer.
 
 ## 6. What this does not do
 

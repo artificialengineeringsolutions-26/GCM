@@ -172,7 +172,11 @@ class EntryPointsTest {
     @Test fun cleanUp_keepsNinetyDaysOfReadings_andStillDeletesOlderOnes() {
         val day = 24 * 60 * min
         val s = MemoryStore((0..120L).map { Reading(now - it * day, 60.0, null, ReadingSource.SENSOR) }); start(s)
-        assertEquals(91, s.rows.size); assertTrue(s.rows.firstKey() == now - 90 * day)
+        assertEquals(98, s.rows.size); assertTrue(s.rows.firstKey() == now - 97 * day)
+        // ninety days of readings, then a clock a year ahead with a reading on each of 7 wrong days
+        val full = MemoryStore((0..90L).map { Reading(now - it * day, 60.0, null, ReadingSource.SENSOR) }); start(full)
+        now += year; repeat(7) { start(full); sensor(50.0); start(full); pass(day) }
+        assertEquals(91, full.rows.values.count { it.mgdl == 60.0 })
         val sparse = MemoryStore((0..60L).map { Reading(now - it * 7 * day, 60.0) }); start(sparse)
         assertEquals("too few days with readings to prove that time has passed", 61, sparse.rows.size)
     }
@@ -191,14 +195,14 @@ class EntryPointsTest {
     private fun clockSetBackADay(restart: Boolean) {
         val s = MemoryStore((0..2880L).map { Reading(now - it * min, 180.0, null, ReadingSource.SENSOR) }); start(s)
         assertEquals("180", screen().value)
-        now -= 24 * 60 * min + 20_000
+        now -= 24 * 60 * min - 10_000
         if (restart) { elapsed = 5_000; start(s) } else ReadingRepository.checkClock()
         assertNull("yesterday's reading is not the current one", screen().value)
         for (step in 0 until 30) {
             if (step % 6 == 0) sensor(50.0)
             assertEquals("after ${step * 10} s", "50", screen().value); pass(10_000)
         }
-        now += 24 * 60 * min + 20_000; ReadingRepository.checkClock(); ReadingRepository.putBack()
+        now += 24 * 60 * min - 10_000; ReadingRepository.checkClock(); ReadingRepository.putBack()
         assertEquals("no real reading is lost", 2881, store.rows.values.count { it.mgdl == 180.0 })
     }
 

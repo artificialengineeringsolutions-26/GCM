@@ -18,6 +18,8 @@ object ReadingRepository {
     internal val WINDOW_MS = TimeUnit.DAYS.toMillis(3)
     /** Days of readings kept on the phone. */
     internal const val KEEP_DAYS = 90
+    /** So many days more before anything is deleted, for days that got a wrong date from a wrong clock. */
+    private const val SPARE_DAYS = 7
     /** Two readings closer than this are the same reading arriving twice (e.g. broadcast + history). */
     private val SAME_READING_MS = TimeUnit.SECONDS.toMillis(30)
 
@@ -96,11 +98,11 @@ object ReadingRepository {
     /**
      * Deletes readings older than 90 days, but never by the clock alone. A clock that jumps ahead leaves a gap: many
      * days pass on the calendar without a reading. So the days that hold readings are counted. A reading is deleted
-     * only when 90 later days hold readings, and it is also more than 90 days older than the newest one.
+     * only when 97 later days hold readings, and it is also more than 90 days older than the newest one.
      */
     private fun cleanUp(s: ReadingStore, now: Long) {
         val newest = s.newestUpTo(now) ?: return
-        val keepFrom = s.startOfNthNewestDay(KEEP_DAYS, now) ?: return
+        val keepFrom = s.startOfNthNewestDay(KEEP_DAYS + SPARE_DAYS + 1, now) ?: return
         s.deleteOlderThan(minOf(keepFrom, newest - TimeUnit.DAYS.toMillis(KEEP_DAYS.toLong())))
     }
 
