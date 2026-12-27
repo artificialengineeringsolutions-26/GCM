@@ -18,7 +18,23 @@ data class Shown(
     val source: String?,
     /** What the screen says at the very top when the sensor has stopped, or null. See [sensorStopped]. */
     val stopped: String? = null,
+    /** Why there are dashes although readings are stored, or null. */
+    val why: String? = null,
 )
+
+/**
+ * The time a picture of the screen was worked out for, against the real time at the moment it is drawn. While a
+ * phone or a computer sleeps nothing is worked out, and the picture from before is the first thing there is to draw.
+ */
+object ScreenTime {
+    /** So often the screen looks at the clock while it is on. */
+    const val LOOK_EVERY_MS = 2_000L
+
+    /** An older picture is not drawn: neither its number, nor the chart, nor Time in Range. */
+    const val GOOD_FOR_MS = 5_000L
+
+    fun mayDraw(workedOutForMs: Long, realMs: Long): Boolean = realMs - workedOutForMs in -1_000L..GOOD_FOR_MS
+}
 
 /** [fromMs]: see [ReadingTime.current]. [lastSensor]: null when this device never had a reading from a sensor of its own. */
 fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long = 0L, lastSensor: LastSensor? = null): Shown {
@@ -33,6 +49,8 @@ fun shown(readings: List<Reading>, nowMs: Long, unit: Glucose.Unit, fromMs: Long
         age = newest?.let { (if (other) "${clockTime(it.timeMs, nowMs)}, " else "") + ageText(nowMs - it.timeMs) },
         source = newest?.let { ReadingSource.label(it.source) + if (other) ". Not checked against the sensor." else "" },
         stopped = stopped,
+        why = if (newest != null || fromMs == 0L) null else
+            "The phone was restarted or its clock was changed, so the age of the last reading is not certain. The next reading will show here.",
     )
 }
 

@@ -1,6 +1,9 @@
 package com.aes.gcm.ui
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,9 +28,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +47,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.data.ReadingSource
@@ -64,21 +72,46 @@ fun HomeScreen() {
     var unit by remember {
         mutableStateOf(if (prefs.getString("unit", "mgdl") == "mmol") Glucose.Unit.MMOL else Glucose.Unit.MGDL)
     }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var historyStatus by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     val sourceSettings = remember { SourceCheck.Settings(context) }
     var sourceState by remember { mutableStateOf(sourceSettings.state) }
 
-    // Tick every 30 s so "x min ago" and the chart's right edge stay current.
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            sourceState = sourceSettings.state
-            ReadingRepository.checkClock()
-            delay(30_000)
+    // The screen keeps no time of its own. Each time it is worked out, it reads the clock (`now`, below). A look only
+    // says that it is time to work it out again.
+    var looks by remember { mutableIntStateOf(0) }
+    fun look() {
+        looks++
+        sourceState = sourceSettings.state
+        if (ReadingRepository.clockMoved() || looks % 15 == 0) ReadingRepository.checkClock()
+    }
+
+    // While the app is in front, every 2 seconds, and at once when it comes to the front.
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                look()
+                delay(ScreenTime.LOOK_EVERY_MS)
+            }
         }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { look() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { look() }
+
+    // And at once when the phone wakes, is unlocked, or its clock is changed: the wait above does not count in sleep.
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = look()
+        }
+        val wakes = IntentFilter(Intent.ACTION_SCREEN_ON).apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        context.registerReceiver(receiver, wakes)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
     val ahead by ReadingRepository.ahead.collectAsStateWithLifecycle()
@@ -91,10 +124,10 @@ fun HomeScreen() {
 
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { historyImport.whenTheAppOpens() } }
 
-    // A new reading is at most as late as now, so look at the clock again when the list changes.
-    LaunchedEffect(readings) { now = System.currentTimeMillis() }
-
-    val currentFrom by ReadingRepository.currentFrom.collectAsStateWithLifecycle()
+    val storedFrom by ReadingRepository.currentFrom.collectAsStateWithLifecycle()
+    // Until the readings were gone through again after a change of the clock, none of them is the current one.
+    val currentFrom = if (ReadingRepository.clockMoved()) Long.MAX_VALUE else storedFrom
+    val now = System.currentTimeMillis().also { looks }
     val latest = ReadingTime.current(readings, now, currentFrom)
     val lastSensor by ReadingRepository.lastSensor.collectAsStateWithLifecycle()
     val top = shown(readings, now, unit, currentFrom, lastSensor)
@@ -102,6 +135,7 @@ fun HomeScreen() {
     Column(
         Modifier
             .fillMaxSize()
+            .onlyAtTheRealTime(now) { scope.launch { look() } }
             .background(GcmColors.Page)
             .verticalScroll(rememberScrollState()),
     ) {
@@ -112,6 +146,7 @@ fun HomeScreen() {
             ageText = top.age,
             source = top.source,
             stopped = top.stopped,
+            why = top.why,
             onToggleUnit = {
                 unit = if (unit == Glucose.Unit.MGDL) Glucose.Unit.MMOL else Glucose.Unit.MGDL
                 prefs.edit().putString("unit", if (unit == Glucose.Unit.MMOL) "mmol" else "mgdl").apply()
@@ -121,6 +156,7 @@ fun HomeScreen() {
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
             NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack)
+            if (top.stopped != null) NoSensorCard(onConfirm = ReadingRepository::noSensorAnyMore)
             TirCard(Glucose.today(readings, now))
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
@@ -148,6 +184,29 @@ fun HomeScreen() {
     }
 }
 
+
+/** For someone who has stopped using a sensor on this phone for good. Two taps, so it is not done by accident. */
+@Composable
+private fun NoSensorCard(onConfirm: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    WhiteCard {
+        if (!asking) {
+            TextButton(onClick = { asking = true }) { Text("I no longer use a sensor on this phone", fontSize = 15.sp) }
+        } else {
+            Text(
+                "The red message will go away. If you do still use a sensor, you will not be told that it has stopped. " +
+                    "The message comes back by itself after the next reading from a sensor.",
+                fontSize = 15.sp, lineHeight = 21.sp,
+            )
+            Row(Modifier.padding(top = 8.dp)) {
+                Button(onClick = { asking = false; onConfirm() }) { Text("I use no sensor") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { asking = false }) { Text("Keep the message") }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+}
 
 @Composable
 private fun SetupCard(

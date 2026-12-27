@@ -30,12 +30,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aes.gcm.data.Basis
@@ -93,6 +97,24 @@ fun ChartCard(readings: List<Reading>, now: Long, unit: Glucose.Unit) {
     }
 }
 
+/**
+ * Draws what is inside only while it was worked out for the real time, see [ScreenTime]. Otherwise dashes, and
+ * [again] is called so that it is worked out anew. This is the last check before anything reaches the screen.
+ */
+@Composable
+fun Modifier.onlyAtTheRealTime(workedOutForMs: Long, again: () -> Unit): Modifier {
+    val measurer = rememberTextMeasurer()
+    return drawWithContent {
+        if (ScreenTime.mayDraw(workedOutForMs, System.currentTimeMillis())) {
+            drawContent()
+        } else {
+            drawRect(GcmColors.StoppedPage)
+            drawText(measurer.measure("– –", TextStyle(color = Color.White, fontSize = 76.sp)), topLeft = Offset(22.dp.toPx(), 96.dp.toPx()))
+            again()
+        }
+    }
+}
+
 @Composable
 fun Header(
     value: String?,
@@ -102,6 +124,7 @@ fun Header(
     source: String?,
     onToggleUnit: () -> Unit,
     stopped: String? = null,
+    why: String? = null,
 ) {
     Column(
         Modifier
@@ -125,7 +148,7 @@ fun Header(
             }
         }
         if (stopped != null) {
-            StoppedTop(stopped, value, arrow, unit, ageText, source)
+            StoppedTop(stopped, value, arrow, unit, ageText, source, why)
             return@Column
         }
         Spacer(Modifier.height(36.dp))
@@ -146,6 +169,7 @@ fun Header(
         }
         Text(
             when {
+                why != null -> why
                 ageText == null -> "Waiting for the first reading"
                 value == null -> "Last reading $ageText. Is JugglucoNG connected to the sensor?"
                 else -> "Updated $ageText"
@@ -162,7 +186,7 @@ fun Header(
  * stands in a white box, smaller and dark, under the name of its source, so it cannot pass for the sensor's.
  */
 @Composable
-private fun StoppedTop(stopped: String, value: String?, arrow: String, unit: Glucose.Unit, ageText: String?, source: String?) {
+private fun StoppedTop(stopped: String, value: String?, arrow: String, unit: Glucose.Unit, ageText: String?, source: String?, why: String?) {
     Text(
         stopped,
         color = Color.White,
@@ -177,7 +201,7 @@ private fun StoppedTop(stopped: String, value: String?, arrow: String, unit: Glu
     )
     if (value == null) {
         Text("– –", color = Color.White, fontSize = 76.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-        Text("There is no current reading.", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 22.dp))
+        Text("There is no current reading." + (why?.let { " $it" } ?: ""), color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 22.dp))
         return
     }
     Column(

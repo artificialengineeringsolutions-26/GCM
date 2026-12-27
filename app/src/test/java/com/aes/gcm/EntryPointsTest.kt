@@ -16,6 +16,7 @@ import com.aes.gcm.source.SensorNotification
 import com.aes.gcm.source.JugglucoHistory
 import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
+import com.aes.gcm.ui.ScreenTime
 import com.aes.gcm.ui.ageText
 import com.aes.gcm.ui.asideLines
 import com.aes.gcm.ui.notices
@@ -36,6 +37,7 @@ class EntryPointsTest {
     private val year = 365 * 24 * 60 * min
     private var now = System.currentTimeMillis()
     private var elapsed = 1_000_000L
+    private var boot = 1
     private lateinit var store: MemoryStore
     private val phone = FakePhone()
     private val settings = SourceCheck.Settings(phone)
@@ -44,7 +46,8 @@ class EntryPointsTest {
     fun fresh() = start()
 
     private fun start(vararg stored: Reading) = start(MemoryStore(stored.toList()))
-    private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }) }
+    private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }, { boot }) }
+    private fun restartPhone(offFor: Long = 0L, clockBack: Long = 0L) { now += offFor + 20_000 - clockBack; elapsed = 20_000; boot++; start(store) }
     private fun pass(ms: Long) { now += ms; elapsed += ms }
     private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value, ReadingRepository.lastSensor.value)
     private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
@@ -134,7 +137,8 @@ class EntryPointsTest {
             anchor = got.streamStartMs; said = DirectSensor.store(got.samples, now); return got.samples.size
         }
         fun live(mmol: Double) = send(true, number() to mmol)
-        fun minute() { truth += min; pass(min) }
+        fun minute() = goOn(min)
+        fun goOn(ms: Long) { truth += ms; pass(ms) }
         var said: String? = null
     }
 
@@ -262,7 +266,130 @@ class EntryPointsTest {
         x.minute(); x.live(5.0); assertNull(screen().stopped); assertEquals("90", screen().value)
         val last = now; pass(20 * min); ReadingRepository.checkClock()
         assertTrue(screen().stopped!!, screen().stopped!!.endsWith(", 20 minutes ago")); assertTrue(at(last) in screen().stopped!! || at(last - 1) in screen().stopped!!)
-        start(store); assertEquals("No reading from the sensor since this phone's clock was changed", screen().stopped)
+        val said = screen().stopped; start(store); assertEquals("known after a restart of the app too", said, screen().stopped)
+    }
+
+    @Test fun noSensorAnyMore_clearsTheMessage_untilTheSensorIsBack() {
+        noon(); start(); val n = SensorNotification(); n.reading(sensor(95.0)!!); pass(24 * 60 * min); broadcast(140.0, now)
+        assertTrue(screen().stopped != null)
+        ReadingRepository.noSensorAnyMore()
+        assertNull(screen().stopped); assertEquals("140", screen().value); assertEquals("From another app", screen().source)
+        assertEquals("the old number does not come back", "Waiting for a reading from the sensor", n.text(now))
+        for (k in 1..20) { pass(12 * 60 * min); if (k % 5 == 0) { elapsed = 20_000; boot++ }; start(store); broadcast(100.0 + k, now); assertNull("$k", screen().stopped) }
+        assertTrue("no reading is deleted", store.rows.values.any { it.mgdl == 95.0 })
+        n.reading(sensor(80.0)!!); assertEquals("80", screen().value); assertEquals("From the sensor", screen().source); assertEquals("80 mg/dL at 12:00 · from the sensor", n.text(now))
+        pass(16 * min); assertTrue(screen().stopped!!.endsWith("16 minutes ago")); start(store); assertTrue(screen().stopped!!.endsWith("16 minutes ago"))
+    }
+
+    // ---------- the phone sleeps with the screen on this app ----------
+
+    @Test fun afterSleep_thePictureFromBeforeIsNotDrawn_andTheNewOneIsRight() {
+        for (own in listOf(true, false)) for (asleep in listOf(16 * min, 3 * 60 * min, 3 * 24 * 60 * min)) {
+            noon(); start(); if (own) sensor(50.0) else broadcast(50.0, now)
+            val workedOutFor = now; assertEquals("50", screen().value)
+            assertTrue(ScreenTime.mayDraw(workedOutFor, now))
+            pass(asleep)
+            assertFalse("$asleep: no number, chart or Time in Range from before", ScreenTime.mayDraw(workedOutFor, now))
+            val first = screen()
+            assertNull(first.value); assertEquals("", first.arrow); assertEquals(own, first.stopped != null)
+            if (own) assertTrue(first.stopped!!, first.stopped!!.startsWith("No reading from the sensor since ")) else assertEquals(ageText(asleep), first.age)
+            assertEquals("the chart's 3 hours end now", if (asleep <= 3 * 60 * min) 1 else 0, period(3).used.size)
+            assertEquals("a new day has no Time in Range yet", if (asleep < 12 * 60 * min) 1 else 0, today().used.size)
+        }
+    }
+
+    @Test fun aPictureIsDrawnForAFewSecondsOnly() {
+        assertTrue("the screen looks more often than a picture lasts", 2 * ScreenTime.LOOK_EVERY_MS < ScreenTime.GOOD_FOR_MS)
+        assertTrue(ScreenTime.mayDraw(now, now)); assertTrue(ScreenTime.mayDraw(now, now + 5_000)); assertFalse(ScreenTime.mayDraw(now, now + 5_001))
+        assertFalse("the clock went back", ScreenTime.mayDraw(now, now - 1_001))
+    }
+
+    @Test fun clockChangedInSleep_noNumberUntilTheReadingsWereGoneThroughAgain() {
+        for (change in listOf(-60 * min, -5 * min, -11_000L, 60 * min)) {
+            start(); repeat(90) { broadcast(100.0 + it, now); pass(min) }
+            assertFalse(ReadingRepository.clockMoved()); now += change; assertTrue("$change", ReadingRepository.clockMoved())
+            assertNull(shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, Long.MAX_VALUE).value)
+            ReadingRepository.checkClock(); assertFalse(ReadingRepository.clockMoved())
+        }
+    }
+
+    // ---------- whatever the clock does: the newest on top, and no age too young ----------
+
+    private enum class Event { NONE, APP_OPEN, APP_CLOSED, PHONE_RESTARTED }
+
+    /** Readings fall by 1. Every 10 seconds the number on the screen is the last that came in, and never said to be younger than it is. */
+    private fun life(what: String, own: Boolean, every: Long, since: Long, offFor: Long, event: Event, back: Long, jugglucoHistory: Boolean = false) {
+        noon(); start(); val x = Sensor(now); var truth = 0L; var v = 180; var last = 0L
+        val sent = ArrayList<Pair<Double, Long>>()
+        fun receive(late: Long = 0L) {
+            v--; last = truth
+            if (own) x.live(v / 18.0) else { broadcast(v.toDouble(), now - late); sent += v.toDouble() to now - late }
+        }
+        fun go(ms: Long) { truth += ms; x.goOn(ms) }
+        fun look(at: String): Boolean {
+            val top = screen(); val r = ReadingTime.current(ReadingRepository.readings.value, now, ReadingRepository.currentFrom.value)
+            if (jugglucoHistory) importer(*sent.map { it.first to it.second }.toTypedArray()).whenTheAppOpens()
+            if (top.value == null) return false
+            assertEquals("$what, $at", "$v", top.value)
+            assertTrue("$what, $at: ${now - r!!.timeMs} ms is said, ${truth - last} is true", now - r.timeMs >= truth - last - 10_000)
+            return true
+        }
+        repeat(20) { receive(); if (it < 19) go(every) }
+        go(since); assertTrue(look("before"))
+        when (event) {
+            Event.NONE -> Unit
+            Event.APP_OPEN -> { now -= back; ReadingRepository.checkClock() }
+            Event.APP_CLOSED -> { go(offFor); now -= back; start(store) }
+            Event.PHONE_RESTARTED -> { go(offFor); now -= back; elapsed = 20_000; boot++; start(store) }
+        }
+        look("at once"); assertEquals("$what: the message about the sensor", null, screen().stopped?.takeIf { "clock was changed" !in it })
+        for (k in 1..15) {
+            repeat((every / 10_000).toInt()) { look("$k, step $it"); go(10_000) }
+            receive(); assertTrue("$what: reading $k shows at once", look("reading $k"))
+            if (k % 4 == 0) { start(store); assertTrue("$what: and after the app is opened again", look("again $k")) }
+        }
+        assertEquals("$what: nothing set aside for a small change", 0, if (back <= 5 * min) ReadingRepository.ahead.value.setAside else 0)
+        // The app is opened again, and nothing more comes in: the last one goes stale and nothing takes its place.
+        repeat(8 * 60) { go(10_000); if (it % 60 == 0) start(store); look("silence $it") }
+        assertNull("$what: an hour and more later", screen().value)
+    }
+
+    @Test fun clockSetBack_theNewestReadingIsOnTop_andNoAgeIsTooYoung() {
+        for (event in listOf(Event.APP_OPEN, Event.APP_CLOSED, Event.PHONE_RESTARTED)) for (back in listOf(0L, 11_000L, min, 5 * min, 10 * min, 60 * min, -5 * min))
+            for (own in listOf(true, false)) for (every in listOf(min, 5 * min)) for ((since, off) in listOf(0L to 0L, 50_000L to 0L, 20_000L to 3 * min))
+                life("$event, back ${back / 1000} s, sensor $own, every ${every / min} min, since ${since / 1000} s, off ${off / min} min", own, every, since, off, event, back)
+    }
+
+    @Test fun clockSetBack_theOtherAppsOldHistoryDoesNotComeBackAsCurrent() {
+        for (event in listOf(Event.APP_OPEN, Event.APP_CLOSED, Event.PHONE_RESTARTED)) for (back in listOf(min, 5 * min, 10 * min))
+            life("$event, back ${back / min} min, with history", false, min, 20_000L, 0L, event, back, jugglucoHistory = true)
+    }
+
+    /** The reviewer's case, as it was found. */
+    @Test fun phoneRestartedFiveMinutesBack_anOld150_doesNotCoverTheSixties() {
+        noon(); start(); broadcast(150.0, now); restartPhone(clockBack = 5 * min)
+        assertNull(screen().value); assertTrue(screen().why!!.startsWith("The phone was restarted"))
+        for (k in 0..14) { broadcast(64.0 - k % 5, now); repeat(6) { assertEquals("minute $k", "${64 - k % 5}", screen().value); pass(10_000) } }
+        assertEquals("all kept", 16, store.rows.size); assertEquals(0, ReadingRepository.ahead.value.setAside)
+    }
+
+    @Test fun phoneRestarted_theReadingThatStartsTheAppCounts() {
+        for (late in listOf(0L, 3_000L, 30_000L)) {
+            start(); broadcast(150.0, now); pass(4 * min); now += 40_000; elapsed = 20_000; boot++; start(store); broadcast(60.0, now - late)
+            assertEquals("60", screen().value); start(store); assertEquals("60", screen().value)
+        }
+    }
+
+    @Test fun phoneRestarted_aStoppedSensorIsStillSaidWithItsTime() {
+        noon(); start(); sensor(95.0); pass(40 * min); restartPhone(offFor = 5 * min)
+        assertEquals("No reading from the sensor since 12:00, 45 minutes ago", screen().stopped)
+    }
+
+    @Test fun anotherAppALittleAhead_showsAtOnce_inTheOrderItCameIn() {
+        for (ahead in listOf(30_000L, 3 * min, 5 * min)) {
+            start(); for (k in 0..9) { broadcast(100.0 - k, now + ahead); assertEquals("${100 - k}", screen().value); assertEquals("just now", screen().age); pass(min) }
+            assertEquals(10, store.rows.size)
+        }
     }
 
     // ---------- small corrections of the clock, time zones and daylight saving ----------
@@ -437,7 +564,8 @@ class EntryPointsTest {
         now += year; ReadingRepository.checkClock()
         assertNull(screen().value); pass(5_000)
         now -= year; ReadingRepository.checkClock()
-        assertEquals("90", screen().value); assertEquals(2, store.rows.size)
+        assertNull("how old it is cannot be told", screen().value); assertTrue(screen().why!!.startsWith("The phone was restarted or its clock was changed"))
+        assertEquals(2, store.rows.size); sensor(91.0); assertEquals("91", screen().value); assertNull(screen().why)
     }
 
     /** The reviewer's case: 51 stored readings, the clock a year ahead, one new reading, a restart. */
@@ -471,7 +599,8 @@ class EntryPointsTest {
         now += 60 * min; ReadingRepository.checkClock()
         asideIs(1, 1) // not put back by itself
         ReadingRepository.putBack()
-        assertEquals("90", screen().value); asideIs(0, 0)
+        assertNull("its date is in doubt", screen().value); asideIs(0, 0)
+        assertEquals("it is in the chart again", listOf(90.0), ReadingRepository.readings.value.map { it.mgdl })
     }
 
     /** Two days of real readings of 180, one a minute. Then the clock is set back a day, and the sensor says 50. */
@@ -479,7 +608,7 @@ class EntryPointsTest {
         val s = MemoryStore((0..2880L).map { Reading(now - it * min, 180.0, null, ReadingSource.SENSOR) }); start(s)
         assertEquals("180", screen().value)
         now -= 24 * 60 * min - 10_000
-        if (restart) { elapsed = 5_000; start(s) } else ReadingRepository.checkClock()
+        if (restart) { elapsed = 5_000; boot++; start(s) } else ReadingRepository.checkClock()
         assertNull("yesterday's reading is not the current one", screen().value)
         for (step in 0 until 30) {
             if (step % 6 == 0) sensor(50.0)

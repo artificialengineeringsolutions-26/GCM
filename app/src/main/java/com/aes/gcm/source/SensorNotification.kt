@@ -21,7 +21,10 @@ class SensorNotification {
     }
 
     fun text(nowMs: Long): String {
-        val stopped = sensorStopped(ReadingRepository.lastSensor.value, nowMs) ?: return latest
+        val last = ReadingRepository.lastSensor.value
+        // The user said that no sensor is used any more: its last number does not come back for that.
+        if (last == null && !isStatus) return "Waiting for a reading from the sensor"
+        val stopped = sensorStopped(last, nowMs) ?: return latest
         return if (isStatus) "$stopped. $latest" else stopped
     }
 }

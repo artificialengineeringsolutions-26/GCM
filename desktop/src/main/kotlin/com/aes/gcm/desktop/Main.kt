@@ -17,9 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,17 +33,21 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.Reading
+import com.aes.gcm.data.ReadingTime
 import com.aes.gcm.source.JugglucoHistory
 import com.aes.gcm.ui.ChartCard
 import com.aes.gcm.ui.GcmColors
 import com.aes.gcm.ui.GcmTheme
 import com.aes.gcm.ui.Header
+import com.aes.gcm.ui.onlyAtTheRealTime
+import com.aes.gcm.ui.ScreenTime
 import com.aes.gcm.ui.TirCard
 import com.aes.gcm.ui.WhiteCard
 import com.aes.gcm.ui.shown
 import java.util.prefs.Preferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val prefs: Preferences = Preferences.userRoot().node("com/aes/gcm")
@@ -69,7 +73,8 @@ fun DesktopHome() {
     var unit by remember { mutableStateOf(if (prefs.get("unit", "mgdl") == "mmol") Glucose.Unit.MMOL else Glucose.Unit.MGDL) }
     var readings by remember { mutableStateOf<List<Reading>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var looks by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
     var refreshKey by remember { mutableStateOf(0) }
 
     LaunchedEffect(serverUrl, refreshKey) {
@@ -80,28 +85,41 @@ fun DesktopHome() {
             result.fold(
                 onSuccess = { got ->
                     val cutoff = System.currentTimeMillis() - 3 * 86_400_000L
-                    readings = got.readings.filter { it.timeMs >= cutoff }
+                    // They were taken by now. When the newest is dated later, the two clocks differ by that much.
+                    readings = ReadingTime.notLaterThan(System.currentTimeMillis(), got.readings).filter { it.timeMs >= cutoff }
                     status = if (got.aheadTimes.isEmpty()) null else
                         "${got.aheadTimes.size} readings left out: their time is later than this computer's clock."
                 },
                 onFailure = { status = "Can't reach the server. Is the phone on the same Wi-Fi and the web server on?" },
             )
-            now = System.currentTimeMillis()
             delay(60_000)
         }
     }
     LaunchedEffect(Unit) {
+        var clock = System.currentTimeMillis()
+        var real = System.nanoTime() / 1_000_000
         while (true) {
-            now = System.currentTimeMillis()
-            delay(30_000)
+            val clockNow = System.currentTimeMillis()
+            val realNow = System.nanoTime() / 1_000_000
+            // This computer's clock was changed, or it slept: what was fetched before is not shown, and is fetched again.
+            if (ReadingTime.clockWasChanged(clock, real, clockNow, realNow)) {
+                readings = emptyList()
+                refreshKey++
+            }
+            clock = clockNow
+            real = realNow
+            looks++
+            delay(ScreenTime.LOOK_EVERY_MS)
         }
     }
 
+    val now = System.currentTimeMillis().also { looks } // read each time the screen is worked out
     val top = shown(readings, now, unit)
 
     Column(
         Modifier
             .fillMaxSize()
+            .onlyAtTheRealTime(now) { scope.launch { looks++ } }
             .background(GcmColors.Page)
             .verticalScroll(rememberScrollState()),
     ) {

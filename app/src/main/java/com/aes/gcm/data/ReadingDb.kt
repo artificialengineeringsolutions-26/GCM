@@ -24,7 +24,10 @@ internal class ReadingDb(context: Context) :
             val columns = db.rawQuery("SELECT * FROM set_aside LIMIT 0", null).use { it.columnNames.toList() }
             if ("clock_ms" !in columns) db.execSQL("ALTER TABLE set_aside ADD COLUMN clock_ms INTEGER NOT NULL DEFAULT 0")
             db.execSQL("CREATE TABLE IF NOT EXISTS doubtful (time_ms INTEGER PRIMARY KEY)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS last_look (id INTEGER PRIMARY KEY, clock_ms INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS clock_look (id INTEGER PRIMARY KEY, clock_ms INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, " +
+                    "boot INTEGER NOT NULL, from_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL, changed INTEGER NOT NULL, no_sensor INTEGER NOT NULL)"
+            )
         }
     }
 
@@ -52,6 +55,10 @@ internal class ReadingDb(context: Context) :
                     put("source", r.source)
                 }
                 db.insertWithOnConflict("readings", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                db.execSQL(
+                    if (r.doubtfulTime) "INSERT OR IGNORE INTO doubtful (time_ms) VALUES (?)" else "DELETE FROM doubtful WHERE time_ms = ?",
+                    arrayOf<Any>(r.timeMs),
+                )
             }
             db.setTransactionSuccessful()
         } finally {
@@ -94,13 +101,14 @@ internal class ReadingDb(context: Context) :
             arrayOf(limitMs.toString()),
         ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
 
-    override fun moveBack(source: String, fromMs: Long, byMs: Long) = inOneStep { db ->
+    override fun moveBack(fromMs: Long, byMs: Long) = inOneStep { db ->
         val times = ArrayList<Long>()
-        db.rawQuery("SELECT time_ms FROM readings WHERE source = ? AND time_ms >= ? AND time_ms NOT IN (SELECT time_ms FROM doubtful) ORDER BY time_ms", arrayOf(source, fromMs.toString()))
+        db.rawQuery("SELECT time_ms FROM readings WHERE time_ms >= ? AND time_ms NOT IN (SELECT time_ms FROM doubtful) ORDER BY time_ms", arrayOf(fromMs.toString()))
             .use { while (it.moveToNext()) times += it.getLong(0) }
         for (t in times) {
             var to = t - byMs
             while (db.rawQuery("SELECT 1 FROM readings WHERE time_ms = ?", arrayOf(to.toString())).use { it.moveToFirst() }) to++
+            db.execSQL("DELETE FROM doubtful WHERE time_ms = ?", arrayOf<Any>(to))
             db.execSQL("UPDATE readings SET time_ms = ? WHERE time_ms = ?", arrayOf<Any>(to, t))
         }
     }
@@ -154,12 +162,17 @@ internal class ReadingDb(context: Context) :
     }
 
     /** Copies and deletes in one step, so a reading is never lost between the two tables. */
-    override fun lastLook(): Pair<Long, Long>? =
-        readableDatabase.rawQuery("SELECT clock_ms, elapsed_ms FROM last_look WHERE id = 1", null)
-            .use { if (it.moveToFirst()) it.getLong(0) to it.getLong(1) else null }
+    override fun lastLook(): Look? =
+        readableDatabase.rawQuery("SELECT clock_ms, elapsed_ms, boot, from_ms, until_ms, changed, no_sensor FROM clock_look WHERE id = 1", null).use {
+            if (!it.moveToFirst()) null
+            else Look(it.getLong(0), it.getLong(1), it.getInt(2), it.getLong(3), it.getLong(4), it.getInt(5) != 0, it.getInt(6) != 0)
+        }
 
-    override fun noteLook(clockMs: Long, elapsedMs: Long) =
-        writableDatabase.execSQL("INSERT OR REPLACE INTO last_look (id, clock_ms, elapsed_ms) VALUES (1, ?, ?)", arrayOf<Any>(clockMs, elapsedMs))
+    override fun noteLook(look: Look) =
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO clock_look (id, clock_ms, elapsed_ms, boot, from_ms, until_ms, changed, no_sensor) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any>(look.clockMs, look.elapsedMs, look.boot, look.fromMs, look.untilMs, if (look.changed) 1 else 0, if (look.noSensor) 1 else 0),
+        )
 
     private fun inOneStep(work: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase

@@ -2,6 +2,7 @@ package com.aes.gcm.data
 
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,8 +45,9 @@ object ReadingRepository {
     private var elapsed: () -> Long = SystemClock::elapsedRealtime
     private var io: (() -> Unit) -> Unit = Executors.newSingleThreadExecutor().let { ex -> { job -> ex.execute(job) } }
 
-    private var lookedAtMs = 0L
-    private var lookedAtElapsedMs = 0L
+    private var boot: () -> Int = { 0 }
+
+    @Volatile private var look: Look? = null
     private val refusedTimes = HashSet<Long>()
     private var clockOffMs = 0L
 
@@ -65,16 +67,20 @@ object ReadingRepository {
 
     @Synchronized
     fun init(context: Context) {
-        if (store == null) open(ReadingDb(context.applicationContext))
+        if (store != null) return
+        val app = context.applicationContext
+        boot = { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0) }
+        open(ReadingDb(app))
     }
 
     /** For the tests: the same repository on storage in memory, with a clock they can set. */
-    internal fun useForTest(store: ReadingStore, clock: () -> Long, elapsed: () -> Long) {
+    internal fun useForTest(store: ReadingStore, clock: () -> Long, elapsed: () -> Long, boot: () -> Int = { 1 }) {
         this.clock = clock
         this.elapsed = elapsed
+        this.boot = boot
         io = { it() }
         refusedTimes.clear()
-        lookedAtMs = 0L
+        look = null
         clockOffMs = 0L
         open(store)
     }
@@ -85,67 +91,91 @@ object ReadingRepository {
     }
 
     /**
-     * Reads the stored readings. The ones later than the clock are set aside first, and never reach the screen.
+     * Reads the stored readings, and first settles which of them can still be the current one.
      *
-     * A reading later than the clock can also mean that the clock is behind: it was set back while the app ran, or
-     * before it started. Then a reading from yesterday at this hour would pass for the current one. So nothing
-     * stored counts as current until a new reading has come, and everything later than now stays off the screen.
-     * What the sensor gave stays where it is, and is back when the clock is right. What other apps sent is set aside
-     * when it is later than the tolerance allows, never for less.
+     * A reading is dated no later than the moment it came in, see [dated]. So its age is right for as long as the
+     * clock runs on, and the newest that came in is the newest by its date. Two things end that:
      *
-     * A clock set back by no more than the tolerance is an ordinary correction. See [correct].
+     *  - **The clock was set back by no more than the tolerance**, and this phone measured by how much. All readings
+     *    that could be current move back by as much. Their ages and their order stay right, none is lost.
+     *  - **It was set back further, or the phone was restarted**, and nobody can tell what the clock did meanwhile.
+     *    Then no stored reading counts as current any more, only what comes in from now on.
+     *
+     * What the sensor gave always stays stored. What other apps sent is set aside when it is later than the clock by
+     * more than the tolerance, never for less.
      */
     private fun load(s: ReadingStore) {
         val now = clock()
-        // After a restart of the app the last look is read back. After a restart of the phone the count since its
-        // start is lower than the time that passed, which never looks like a clock set back.
-        if (lookedAtMs == 0L) s.lastLook()?.let { lookedAtMs = it.first; lookedAtElapsedMs = it.second }
-        val backBy = if (lookedAtMs > 0L) ReadingTime.setBackBy(lookedAtMs, lookedAtElapsedMs, now, elapsed()) else 0L
+        val was = look ?: s.lastLook()
+        val sameStart = was != null && was.boot == boot() && was.elapsedMs <= elapsed()
+        val backBy = if (was != null && sameStart) ReadingTime.setBackBy(was.clockMs, was.elapsedMs, now, elapsed()) else 0L
         val small = backBy in 1..(ReadingTime.TOLERANCE_MS + ReadingTime.JITTER_MS)
-        if (small) correct(s, now, backBy)
-        val setBack = backBy > 0L && !small
-        val stored = s.newestUpTo(Long.MAX_VALUE) ?: 0L
-        val aside = s.setAside().maxOfOrNull { it.reading.timeMs } ?: 0L
-        val waiting = s.sensorLaterThan(now + ReadingTime.JITTER_MS)
-        val behind = waiting.isNotEmpty() || stored > (if (setBack) now - 1 else now + ReadingTime.TOLERANCE_MS) || ReadingTime.isAhead(aside, now)
-        _currentFrom.value = if (behind) now - 1_000L else 0L
-        lookedAtMs = now
-        lookedAtElapsedMs = elapsed()
-        s.noteLook(lookedAtMs, lookedAtElapsedMs)
+        var from = minOf(was?.fromMs ?: 0L, now)
+        var until = was?.untilMs ?: 0L
+        var changed = was?.changed ?: false
+        if (was != null && small) {
+            s.moveBack(minOf(was.clockMs, now - Glucose.STALE_MS - ReadingTime.TOLERANCE_MS), backBy)
+            from = if (was.fromMs > 0L) was.fromMs - backBy else 0L
+            until = maxOf(until, now + backBy)
+        } else {
+            val newest = maxOf(s.newestUpTo(Long.MAX_VALUE) ?: 0L, s.setAside().maxOfOrNull { it.reading.timeMs } ?: 0L)
+            val later = newest > now + ReadingTime.JITTER_MS
+            // Without a last look (the first start of this version) only a later reading tells that the clock is behind.
+            if (backBy > 0L || newest > 0L && if (was == null) later else !sameStart) {
+                from = now - 1_000L
+                until = maxOf(until, newest, now + backBy) + ReadingTime.TOLERANCE_MS
+                changed = backBy > 0L || later
+                s.setAsideLaterThan(now + ReadingTime.TOLERANCE_MS, now)
+                s.markDoubtful(s.since(from).map { it.timeMs })
+            }
+        }
+        note(s, Look(now, elapsed(), boot(), from, until, changed, was?.noSensor ?: false))
         s.setAsideLaterThan(now + ReadingTime.TOLERANCE_MS, now)
-        if (behind) s.markDoubtful(s.since(_currentFrom.value).map { it.timeMs })
         cleanUp(s, now)
-        _readings.value = s.since(now - WINDOW_MS).filter { !behind || it.timeMs <= now }
+        _readings.value = inWindow(s, now)
         publishAhead(s, now)
         publishLastSensor(s, now)
     }
+
+    private fun note(s: ReadingStore, l: Look) {
+        look = l
+        _currentFrom.value = l.fromMs
+        s.noteLook(l)
+    }
+
+    private fun inWindow(s: ReadingStore, now: Long) = s.since(now - WINDOW_MS).filter { it.timeMs <= now }
+
+    /**
+     * True from the moment the clock was changed until the readings have been gone through again. The screen then
+     * shows no reading as current.
+     */
+    fun clockMoved(): Boolean = look?.let { ReadingTime.clockWasChanged(it.clockMs, it.elapsedMs, clock(), elapsed()) } ?: false
 
     /**
      * Looked up in all that is stored, so a sensor that stopped days ago, or before a restart, is still known. When
      * the clock was set back and nothing came from the sensor since, its last time cannot be told.
      */
     private fun publishLastSensor(s: ReadingStore, now: Long) {
+        val l = look
         val any = s.newestSensor(now, sureOnly = false)
-        val sure = s.newestSensor(now, sureOnly = true)?.takeIf { it >= _currentFrom.value }
+        val sure = s.newestSensor(now, sureOnly = true)
         _lastSensor.value = when {
-            // Taken since the clock was set back, or fresh, or with no doubtful one after it.
-            sure != null && (_currentFrom.value > 0L || now - sure <= Glucose.STALE_MS || sure == any) -> LastSensor(sure)
+            l == null || l.noSensor -> null
+            sure != null && (!l.changed || sure >= l.fromMs) -> LastSensor(sure)
             any != null || s.sensorLaterThan(now).isNotEmpty() -> LastSensor(now, timeIsSure = false)
             else -> null
         }
     }
 
     /**
-     * The clock was set back a little. What was taken in the last minutes by the clock as it was then is now dated
-     * later than now, although it is older than now. For each source with such a reading, the readings since the
-     * last look at the clock move back by the same amount. So the last one stays the current one, at its true age,
-     * and a new one is newer. A source that dates its readings by a clock of its own has none later than now, and
-     * keeps its times.
+     * The user no longer uses a sensor on this phone. The screen stops saying that it has stopped. The next reading
+     * from a sensor takes this back by itself. No reading is deleted, and none is refused.
      */
-    private fun correct(s: ReadingStore, now: Long, backBy: Long) {
-        for ((source, later) in s.since(now).filterNot { it.doubtfulTime }.groupBy { it.source }) {
-            if (later.all { ReadingTime.isAhead(it.timeMs, now + ReadingTime.JITTER_MS) }) continue
-            s.moveBack(source, minOf(lookedAtMs, now - backBy), backBy)
+    fun noSensorAnyMore() {
+        val s = store ?: return
+        io {
+            look?.let { note(s, it.copy(noSensor = true)) }
+            publishLastSensor(s, clock())
         }
     }
 
@@ -163,16 +193,19 @@ object ReadingRepository {
     /** Looks at the clock again. Call it now and then while the screen is open. */
     fun checkClock() {
         val s = store ?: return
-        io { if (clockChanged()) load(s) else publishAhead(s, clock()) }
+        io { if (clockMoved()) load(s) else publishAhead(s, clock()) }
     }
 
-    private fun clockChanged() = ReadingTime.clockWasChanged(lookedAtMs, lookedAtElapsedMs, clock(), elapsed())
-
-    /** Puts back the readings that were set aside and are no longer later than the clock. The user asks for this. */
+    /**
+     * Puts back the readings that were set aside and are no longer later than the clock. The user asks for this.
+     * They are in the chart again. Their dates are in doubt, so none is ever the current one.
+     */
     fun putBack() {
         val s = store ?: return
         io {
-            s.putBack(clock())
+            val now = clock()
+            s.markDoubtful(s.setAside().map { it.reading.timeMs }.filter { it <= now })
+            s.putBack(now)
             load(s)
         }
     }
@@ -217,11 +250,15 @@ object ReadingRepository {
         }
         io {
             try {
-                if (clockChanged()) load(s)
+                if (clockMoved()) load(s)
                 val now = clock()
-                val before = _readings.value
-                val (sensor, others) = incoming.partition { it.source == ReadingSource.SENSOR }
-                var merged = merge(before, ReadingTime.notLaterThan(now, sensor) + others, now - WINDOW_MS, now, _currentFrom.value)
+                val (sensor, rest) = incoming.partition { it.source == ReadingSource.SENSOR }
+                val (late, others) = rest.partition { ReadingTime.isAhead(it.timeMs, now) }
+                val taken = ReadingTime.notLaterThan(now, sensor) + others.groupBy { it.source }.flatMap { (_, l) -> dated(l, now) }
+                reachBackTo(s, taken)
+                if (sensor.isNotEmpty() && look?.noSensor == true) note(s, look!!.copy(noSensor = false))
+                val before = inWindow(s, now)
+                var merged = merge(before, taken, now - WINDOW_MS, now, _currentFrom.value)
                 val old = identitySet(before)
                 val kept = identitySet(merged)
                 val replaced = before.filter { it !in kept && it.timeMs >= now - WINDOW_MS }
@@ -229,9 +266,8 @@ object ReadingRepository {
                 merged = onFreeTimes(merged, old, s)
                 val fresh = merged.filter { it !in old }
                 if (fresh.isNotEmpty()) s.insert(fresh)
-                _readings.value = merged
+                _readings.value = merged.filter { it.timeMs <= now }
                 if (sensor.isNotEmpty()) publishLastSensor(s, now)
-                val late = others.filter { ReadingTime.isAhead(it.timeMs, now) }
                 if (late.isNotEmpty()) {
                     refusedTimes += late.map { it.timeMs }
                     publishAhead(s, now)
@@ -240,6 +276,37 @@ object ReadingRepository {
                 onDone()
             }
         }
+    }
+
+    /**
+     * Readings of one source from outside, none more than the tolerance later than now. They came in now, so they
+     * were taken by now: when the newest is dated later, all move back by as much.
+     *
+     * After a clock was set back, or a restart of the phone, the other app may still hold readings dated by the clock
+     * as it was. An imported one from that time, or any that is later than now, is kept for the chart only.
+     */
+    private fun dated(readings: List<Reading>, now: Long): List<Reading> {
+        val until = look?.untilMs ?: 0L
+        val (old, sound) = readings.partition {
+            it.timeMs <= until && (it.timeMs > now + ReadingTime.JITTER_MS || it.source != ReadingSource.ANOTHER_APP && it.timeMs > now - Glucose.STALE_MS)
+        }
+        return old.map { it.copy(doubtfulTime = true) } + ReadingTime.notLaterThan(now, sound)
+    }
+
+    /**
+     * After a restart of the phone the first reading can start the app, and is then dated a little before the app
+     * looked at the clock. It did come in last, so it counts, and what was stored from its time on does not. The time
+     * the sensor itself counts can differ from the clock by the tolerance.
+     */
+    private fun reachBackTo(s: ReadingStore, taken: List<Reading>) {
+        val l = look ?: return
+        val newest = taken.filter { !it.doubtfulTime && it.source != ReadingSource.IMPORTED }.maxByOrNull { it.timeMs } ?: return
+        val reach = if (newest.source == ReadingSource.SENSOR) ReadingTime.TOLERANCE_MS + ReadingTime.JITTER_MS else 60_000L
+        if (newest.timeMs >= l.fromMs || newest.timeMs < l.fromMs - reach) return
+        val stored = s.since(newest.timeMs)
+        if (stored.any { it.timeMs >= l.fromMs && !it.doubtfulTime }) return
+        s.markDoubtful(stored.map { it.timeMs })
+        note(s, l.copy(fromMs = newest.timeMs))
     }
 
     /** Storage holds one reading for each millisecond. After a clock change a new one can meet an old one there. */
@@ -271,7 +338,7 @@ object ReadingRepository {
         for (r in incoming.sortedBy { it.timeMs }) {
             if (r.timeMs < cutoffMs || r.mgdl.isNaN() || r.mgdl <= 0.0 || ReadingTime.isAhead(r.timeMs, nowMs)) continue
             val near = out.filter {
-                kotlin.math.abs(it.timeMs - r.timeMs) < SAME_READING_MS && !it.doubtfulTime && (it.timeMs >= fromMs || r.timeMs < fromMs)
+                kotlin.math.abs(it.timeMs - r.timeMs) < SAME_READING_MS && (r.doubtfulTime || !it.doubtfulTime && (it.timeMs >= fromMs || r.timeMs < fromMs))
             }
             if (r.source != ReadingSource.SENSOR) {
                 if (near.isNotEmpty()) continue

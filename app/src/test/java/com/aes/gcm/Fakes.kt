@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import com.aes.gcm.data.Look
 import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingSource
 import com.aes.gcm.data.ReadingStore
@@ -21,15 +22,15 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     override fun newestSensor(limitMs: Long, sureOnly: Boolean) = since(0L).lastOrNull { it.source == ReadingSource.SENSOR && it.timeMs <= limitMs && !(sureOnly && it.doubtfulTime) }?.timeMs
     override fun sensorLaterThan(limitMs: Long) = rows.values.filter { it.timeMs > limitMs && it.source == ReadingSource.SENSOR }.map { it.timeMs }
     override fun markDoubtful(timesMs: List<Long>) { doubtful += timesMs }
-    override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }
+    override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it; if (it.doubtfulTime) doubtful += it.timeMs else doubtful -= it.timeMs }
     override fun delete(timesMs: List<Long>) = timesMs.forEach { rows.remove(it) }
-    private var look: Pair<Long, Long>? = null
+    private var look: Look? = null
     override fun lastLook() = look
-    override fun noteLook(clockMs: Long, elapsedMs: Long) { look = clockMs to elapsedMs }
-    override fun moveBack(source: String, fromMs: Long, byMs: Long) {
-        for (r in rows.values.filter { it.source == source && it.timeMs >= fromMs && it.timeMs !in doubtful }) {
+    override fun noteLook(look: Look) { this.look = look }
+    override fun moveBack(fromMs: Long, byMs: Long) {
+        for (r in rows.values.filter { it.timeMs >= fromMs && it.timeMs !in doubtful }) {
             var to = r.timeMs - byMs; while (to in rows) to++
-            rows.remove(r.timeMs); rows[to] = r.copy(timeMs = to)
+            rows.remove(r.timeMs); doubtful -= to; rows[to] = r.copy(timeMs = to)
         }
     }
     override fun deleteOlderThan(cutoffMs: Long) { rows.keys.removeAll { it < cutoffMs } }
