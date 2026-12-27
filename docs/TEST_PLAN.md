@@ -50,6 +50,8 @@ screen draws from.
 | B-3 | Server down, HTTP 500, empty array, malformed JSON: no crash, a plain message, nothing stored | unit test with a local `com.sun.net.httpserver.HttpServer` on a free port | Add |
 | B-5 | A reading dated later than the clock never shows and never hides a real one, at every way in and when already stored (a made-up 100 over real 50, 49, 48) | `EntryPointsTest.futureReading_*` | Have (new) |
 | B-6 | The clock is wrong, ahead or behind: nothing old shows as current, nothing is deleted, the user is told | `EntryPointsTest.clock*` | Have (new) |
+| B-8 | A fresh sensor reading is the main number, whatever another app sends (100 every 10 seconds over a real 50) | `EntryPointsTest.madeUpHundred*`, `anotherApp_*` | Have (new) |
+| B-9 | A wrong clock deletes nothing, and an old reading never passes for the current one | `EntryPointsTest.clock*`, `cleanUp_*` | Have (new) |
 | B-7 | The source switch at the real receiver and import, also when its setting is lost or damaged | `EntryPointsTest`, `SourceCheckTest` | Have (new) |
 | B-4 | The same reading arriving by broadcast and by history is stored once | `GlucoseTest.merge_dropsNearDuplicatesAndSorts` (30 s window) | Have |
 
