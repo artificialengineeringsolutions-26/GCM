@@ -96,7 +96,8 @@ fun HomeScreen() {
 
     val currentFrom by ReadingRepository.currentFrom.collectAsStateWithLifecycle()
     val latest = ReadingTime.current(readings, now, currentFrom)
-    val top = shown(readings, now, unit, currentFrom)
+    val lastSensor by ReadingRepository.lastSensor.collectAsStateWithLifecycle()
+    val top = shown(readings, now, unit, currentFrom, lastSensor)
 
     Column(
         Modifier
@@ -110,6 +111,7 @@ fun HomeScreen() {
             unit = unit,
             ageText = top.age,
             source = top.source,
+            stopped = top.stopped,
             onToggleUnit = {
                 unit = if (unit == Glucose.Unit.MGDL) Glucose.Unit.MMOL else Glucose.Unit.MGDL
                 prefs.edit().putString("unit", if (unit == Glucose.Unit.MMOL) "mmol" else "mgdl").apply()

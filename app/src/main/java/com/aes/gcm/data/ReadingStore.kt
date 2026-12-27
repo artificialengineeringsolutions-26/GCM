@@ -22,6 +22,9 @@ internal interface ReadingStore {
      */
     fun startOfNthNewestDay(n: Int, limitMs: Long): Long?
 
+    /** The newest reading from the directly connected sensor that is not later than [limitMs], however old. With [sureOnly], not one marked doubtful. */
+    fun newestSensor(limitMs: Long, sureOnly: Boolean): Long?
+
     /** Times of the readings from the directly connected sensor that are later than [limitMs]. They stay stored. */
     fun sensorLaterThan(limitMs: Long): List<Long>
 

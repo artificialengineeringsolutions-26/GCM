@@ -5,16 +5,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import com.aes.gcm.R
 import com.aes.gcm.data.ReadingRepository
 import com.aes.gcm.ottai.OttaiBleReader
 import com.aes.gcm.ottai.OttaiRegistry
 import com.aes.gcm.source.DirectSensor
+import com.aes.gcm.source.SensorNotification
 import com.aes.gcm.ui.MainActivity
 import com.aes.gcm.util.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +57,22 @@ class SensorService : Service() {
     }
 
     private var reader: OttaiBleReader? = null
-    private var lastText = "Starting…"
+    private val says = SensorNotification()
+
+    // When the sensor stops nothing arrives, so the notification has to look at the clock itself: each minute, and
+    // when the screen goes on, because the minutes do not count while the phone sleeps.
+    private val main = Handler(Looper.getMainLooper())
+    private val eachMinute = object : Runnable {
+        override fun run() {
+            updateNotification()
+            main.postDelayed(this, 60_000L)
+        }
+    }
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = updateNotification()
+    }
+    private var shownText: String? = null
+    private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,16 +85,21 @@ class SensorService : Service() {
                 NotificationChannel(CHANNEL, "Sensor connection", NotificationManager.IMPORTANCE_LOW),
             )
         }
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = notification("Starting…")
+        val n = notification(says.text(System.currentTimeMillis()))
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
-        if (reader == null) startReader()
+        if (reader == null) {
+            main.removeCallbacks(eachMinute)
+            main.postDelayed(eachMinute, 60_000L)
+            startReader()
+        }
         return START_STICKY
     }
 
@@ -90,10 +115,8 @@ class SensorService : Service() {
         reader = OttaiBleReader(
             this, id, address, materials,
             onSamples = { samples ->
-                DirectSensor.store(samples, System.currentTimeMillis())?.let {
-                    lastText = it
-                    updateNotification(lastText)
-                }
+                DirectSensor.store(samples, System.currentTimeMillis(), onDone = ::updateNotification)?.let(says::reading)
+                updateNotification()
             },
             onStatus = ::setStatus,
         ).also { it.start() }
@@ -101,10 +124,15 @@ class SensorService : Service() {
 
     private fun setStatus(s: String) {
         _status.value = s
-        if (s != "Connected") updateNotification(s)
+        says.status(s)
+        updateNotification()
     }
 
-    private fun updateNotification(text: String) {
+    @Synchronized
+    private fun updateNotification() {
+        val text = says.text(System.currentTimeMillis())
+        if (stopped || text == shownText) return
+        shownText = text
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
@@ -117,6 +145,7 @@ class SensorService : Service() {
         return b.setSmallIcon(R.drawable.ic_stat_glucose)
             .setContentTitle("GCM Reader")
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
@@ -124,6 +153,9 @@ class SensorService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(this) { stopped = true }
+        main.removeCallbacks(eachMinute)
+        unregisterReceiver(screenOn)
         reader?.stop()
         reader = null
         super.onDestroy()

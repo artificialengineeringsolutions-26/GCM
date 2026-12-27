@@ -58,6 +58,11 @@ object ReadingRepository {
     /** Only readings dated from here on may be the current one. 0 unless the clock seems to have been set back. */
     val currentFrom: StateFlow<Long> = _currentFrom.asStateFlow()
 
+    private val _lastSensor = MutableStateFlow<LastSensor?>(null)
+
+    /** The last reading from the directly connected sensor, or null when there never was one. */
+    val lastSensor: StateFlow<LastSensor?> = _lastSensor.asStateFlow()
+
     @Synchronized
     fun init(context: Context) {
         if (store == null) open(ReadingDb(context.applicationContext))
@@ -112,6 +117,22 @@ object ReadingRepository {
         cleanUp(s, now)
         _readings.value = s.since(now - WINDOW_MS).filter { !behind || it.timeMs <= now }
         publishAhead(s, now)
+        publishLastSensor(s, now)
+    }
+
+    /**
+     * Looked up in all that is stored, so a sensor that stopped days ago, or before a restart, is still known. When
+     * the clock was set back and nothing came from the sensor since, its last time cannot be told.
+     */
+    private fun publishLastSensor(s: ReadingStore, now: Long) {
+        val any = s.newestSensor(now, sureOnly = false)
+        val sure = s.newestSensor(now, sureOnly = true)?.takeIf { it >= _currentFrom.value }
+        _lastSensor.value = when {
+            // Taken since the clock was set back, or fresh, or with no doubtful one after it.
+            sure != null && (_currentFrom.value > 0L || now - sure <= Glucose.STALE_MS || sure == any) -> LastSensor(sure)
+            any != null || s.sensorLaterThan(now).isNotEmpty() -> LastSensor(now, timeIsSure = false)
+            else -> null
+        }
     }
 
     /**
@@ -209,6 +230,7 @@ object ReadingRepository {
                 val fresh = merged.filter { it !in old }
                 if (fresh.isNotEmpty()) s.insert(fresh)
                 _readings.value = merged
+                if (sensor.isNotEmpty()) publishLastSensor(s, now)
                 val late = others.filter { ReadingTime.isAhead(it.timeMs, now) }
                 if (late.isNotEmpty()) {
                     refusedTimes += late.map { it.timeMs }

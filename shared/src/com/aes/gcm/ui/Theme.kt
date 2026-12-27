@@ -14,6 +14,9 @@ object GcmColors {
     val High = Color(0xFFF2B33D)
     val InRange = Color(0xFF3FB27F)
     val Grid = Color(0xFFDADDE3)
+    /** White on either is above 6 to 1, and so is [StoppedPage] on white. */
+    val Stopped = Color(0xFFB3261E)
+    val StoppedPage = Color(0xFF414853)
     val TextMuted = Color(0xFF8A8F98)
     val Page = Color(0xFFF3F6FB)
 }

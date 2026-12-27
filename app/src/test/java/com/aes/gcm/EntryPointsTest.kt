@@ -12,6 +12,7 @@ import com.aes.gcm.ottai.OttaiSample
 import com.aes.gcm.ottai.SensorSamples
 import com.aes.gcm.source.DirectSensor
 import com.aes.gcm.source.HistoryImport
+import com.aes.gcm.source.SensorNotification
 import com.aes.gcm.source.JugglucoHistory
 import com.aes.gcm.source.SourceCheck
 import com.aes.gcm.source.XdripBroadcastReceiver
@@ -45,7 +46,7 @@ class EntryPointsTest {
     private fun start(vararg stored: Reading) = start(MemoryStore(stored.toList()))
     private fun start(s: MemoryStore) { store = s; ReadingRepository.useForTest(s, { now }, { elapsed }) }
     private fun pass(ms: Long) { now += ms; elapsed += ms }
-    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value)
+    private fun screen() = shown(ReadingRepository.readings.value, now, Glucose.Unit.MGDL, ReadingRepository.currentFrom.value, ReadingRepository.lastSensor.value)
     private fun sensor(mgdl: Double, time: Long = now) = DirectSensor.store(listOf(OttaiSample(time, mgdl, 1)), now)
     private fun broadcast(mgdl: Double, time: Long, sender: String? = null) = ReceiverFrom(sender) { now }.onReceive(phone, FakeBroadcast(mgdl, time))
     private fun json(vararg r: Pair<Double, Long>) = r.joinToString(",", "[", "]") { """{"date":${it.second},"sgv":${it.first},"type":"sgv"}""" }
@@ -177,6 +178,91 @@ class EntryPointsTest {
             assertFalse(notices(SourceCheck.State.ON, ReadingRepository.ahead.value).any { "disagree" in it })
             assertEquals("clock $off", 10, store.rows.values.count { it.mgdl == 90.0 }); assertEquals("clock $off", 10, store.rows.values.count { Glucose.format(it.mgdl, Glucose.Unit.MGDL) == "54" })
         }
+    }
+
+    // ---------- the sensor stops ----------
+
+    private fun at(time: Long) = java.text.SimpleDateFormat("H:mm", java.util.Locale.ENGLISH).format(java.util.Date(time))
+    private fun noon() { now = java.util.GregorianCalendar(2026, 11, 27, 12, 0).timeInMillis }
+
+    @Test fun sensorStops_anotherAppStillSending_isSaid_inBothSwitchPositions() {
+        for (switchOn in listOf(true, false)) {
+            settings.choose(switchOn); noon(); start()
+            val n = SensorNotification(); val last = now
+            n.reading(sensor(95.0)!!)
+            for (m in 1..180) {
+                pass(min); broadcast(140.0, now)
+                val what = "switch $switchOn, minute $m"; val top = screen()
+                if (m <= 15) {
+                    assertNull(what, top.stopped); assertEquals(what, "95", top.value); assertEquals(what, "From the sensor", top.source)
+                    assertEquals(what, "95 mg/dL at 12:00 · from the sensor", n.text(now))
+                    continue
+                }
+                val ago = when { m < 60 -> "$m minutes"; m < 120 -> "1 hour"; m < 180 -> "2 hours"; else -> "3 hours" }
+                assertEquals(what, "No reading from the sensor since ${at(last)}, $ago ago", top.stopped)
+                assertEquals("$what: the notification holds no number", top.stopped, n.text(now))
+                if (switchOn) assertNull(what, top.value)
+                else {
+                    assertEquals(what, "140", top.value); assertEquals(what, "From another app. Not checked against the sensor.", top.source)
+                    assertEquals(what, "${at(now)}, just now", top.age)
+                }
+            }
+            // It comes back.
+            n.reading(sensor(80.0)!!)
+            val top = screen()
+            assertNull(top.stopped); assertEquals("80", top.value); assertEquals("From the sensor", top.source); assertEquals("just now", top.age)
+            assertEquals("80 mg/dL at 15:00 · from the sensor", n.text(now))
+        }
+    }
+
+    @Test fun sensorStops_theWordsAreTheOnesAsked() {
+        noon(); pass(125 * min); start(); sensor(95.0); pass(22 * min)
+        assertEquals("No reading from the sensor since 14:05, 22 minutes ago", screen().stopped)
+        pass(24 * 60 * min); assertEquals("No reading from the sensor since 27 Dec 2026, 14:05, 1 day ago", screen().stopped)
+    }
+
+    @Test fun sensorNeverSeen_saysNothingAboutASensor() {
+        for (switchOn in listOf(true, false)) {
+            settings.choose(false); noon(); start(); val n = SensorNotification()
+            repeat(30) { broadcast(100.0, now); pass(min) }
+            importer(90.0 to now - 40 * min).whenTheAppOpens()
+            settings.choose(switchOn)
+            for (h in 0..48) {
+                assertNull(screen().stopped); assertEquals("Starting…", n.text(now))
+                if (h == 0) { assertEquals("100", screen().value); assertEquals("From another app", screen().source) }
+                pass(60 * min); start(store)
+            }
+        }
+        start(); assertNull(screen().stopped)
+    }
+
+    @Test fun appRestartedWhileStopped_stillSaysIt_howeverLongAgo() {
+        for (gap in listOf(16 * min, 3 * 60 * min, 24 * 60 * min, 10 * 24 * 60 * min, 80 * 24 * 60 * min)) {
+            noon(); start(); val last = now; sensor(95.0); pass(gap)
+            settings.choose(false); broadcast(140.0, now); start(store)
+            assertTrue("$gap", screen().stopped!!.startsWith("No reading from the sensor since ")); assertTrue(at(last) in screen().stopped!!)
+            assertEquals("140", screen().value); assertEquals("From another app. Not checked against the sensor.", screen().source)
+            val n = SensorNotification(); assertEquals(screen().stopped + ". Starting…", n.text(now))
+            n.status("Looking for the sensor…"); assertEquals(screen().stopped + ". Looking for the sensor…", n.text(now))
+            n.reading(sensor(80.0)!!); assertNull(screen().stopped); assertTrue(n.text(now).startsWith("80 mg/dL"))
+        }
+    }
+
+    @Test fun oldReadingsFromTheSensor_doNotHideThatItStopped() {
+        noon(); start(); sensor(95.0); pass(60 * min)
+        val n = SensorNotification(); n.reading(sensor(90.0, now - 30 * min)!!)
+        assertEquals("No reading from the sensor since 12:30, 30 minutes ago", screen().stopped); assertEquals(screen().stopped, n.text(now))
+    }
+
+    @Test fun sensorStopped_andTheClockSetFarBack_givesNoTimeItCannotKnow() {
+        noon(); start(); val x = Sensor(now); repeat(90) { x.live(4.0); x.minute() }
+        now -= 60 * min; ReadingRepository.checkClock()
+        assertEquals("No reading from the sensor since this phone's clock was changed", screen().stopped); assertNull(screen().value)
+        start(store); assertEquals("No reading from the sensor since this phone's clock was changed", screen().stopped)
+        x.minute(); x.live(5.0); assertNull(screen().stopped); assertEquals("90", screen().value)
+        val last = now; pass(20 * min); ReadingRepository.checkClock()
+        assertTrue(screen().stopped!!, screen().stopped!!.endsWith(", 20 minutes ago")); assertTrue(at(last) in screen().stopped!! || at(last - 1) in screen().stopped!!)
+        start(store); assertEquals("No reading from the sensor since this phone's clock was changed", screen().stopped)
     }
 
     // ---------- small corrections of the clock, time zones and daylight saving ----------
@@ -336,7 +422,7 @@ class EntryPointsTest {
     @Test fun anotherApp_isUsedOnlyWhenTheSensorReadingIsStale_andIsLabelled() {
         sensor(50.0); pass(15 * min); broadcast(100.0, now)
         assertEquals("15 minutes old is still fresh, as everywhere in the app", "50", screen().value)
-        pass(1); assertEquals("100", screen().value); assertEquals("From another app", screen().source)
+        pass(1); assertEquals("100", screen().value); assertEquals("From another app. Not checked against the sensor.", screen().source)
         sensor(49.0); assertEquals("49", screen().value); assertEquals("From the sensor", screen().source)
     }
 

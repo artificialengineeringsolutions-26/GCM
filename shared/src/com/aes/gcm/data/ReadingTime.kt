@@ -57,6 +57,12 @@ object ReadingTime {
         ((elapsedMs - wasElapsedMs) - (nowMs - wasNowMs)).let { if (it > JITTER_MS) it else 0L }
 }
 
+/**
+ * When the directly connected sensor last gave a reading, as far as this device has them stored. [timeIsSure] is
+ * false when the clock was set back since: then the time on that reading may be wrong.
+ */
+data class LastSensor(val timeMs: Long, val timeIsSure: Boolean = true)
+
 /** Where a reading came from, in the few words shown beside it. */
 object ReadingSource {
     const val SENSOR = "ottai-ble"

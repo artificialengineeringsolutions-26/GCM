@@ -52,8 +52,11 @@ screen draws from.
 | B-6 | The clock is wrong, ahead or behind: nothing old shows as current, nothing is deleted, the user is told | `EntryPointsTest.clock*` | Have (new) |
 | B-8 | A fresh sensor reading is the main number, whatever another app sends (100 every 10 seconds over a real 50) | `EntryPointsTest.madeUpHundred*`, `anotherApp_*` | Have (new) |
 | B-9 | A wrong clock deletes nothing, and an old reading never passes for the current one | `EntryPointsTest.clock*`, `cleanUp_*` | Have (new) |
-| B-10 | Phone clock 1, 3, 5, 10 and 60 minutes and a day behind and ahead: every live sensor reading shows, with the warning above 2 minutes; history keeps every record | `EntryPointsTest.wrongPhoneClock_*`, `clockSetWrong*`, `historyFromTheSensor_*`, `warmup_*` | Have (new) |
+| B-10 | Phone clock 1, 3, 5, 10 and 60 minutes and a day behind and ahead: every live sensor reading shows, with the warning above 2 minutes (none at 2:00.000, there at 2:00.001, `disagreement_isTold*`); history keeps every record | `EntryPointsTest.wrongPhoneClock_*`, `clockSetWrong*`, `historyFromTheSensor_*`, `warmup_*` | Have (new) |
 | B-11 | Other apps' readings are in no figure of a period with sensor readings | `EntryPointsTest.madeUpHundredEveryTenSeconds_isInNoFigure`, `figures*`, `eachPeriod_*` | Have (new) |
+| B-12 | The sensor stops: said at the top and in the notification from minute 16, in both switch positions, another app's number named as such; it comes back; never seen; restart up to 80 days later | `EntryPointsTest.sensorStops_*`, `sensorNeverSeen_*`, `appRestartedWhileStopped_*`, `oldReadingsFromTheSensor_*`, `sensorStopped_*` | Have (new) |
+| B-13 | Clock set back 5 and 11 seconds, 1, 3 and 5 minutes, app open or closed; time zones and daylight saving; for a sensor user and for a user of another app only: nothing set aside | `EntryPointsTest.clockCorrectedBack_*`, `timeZoneAndDaylightSaving_*` | Have (new) |
+| B-14 | How the stopped state looks: the red words, the grey header, the white box, large system text; the notification after a night asleep | By hand on a phone with a live sensor | Hand |
 | B-7 | The source switch at the real receiver and import, also when its setting is lost or damaged | `EntryPointsTest`, `SourceCheckTest` | Have (new) |
 | B-4 | The same reading arriving by broadcast and by history is stored once | `GlucoseTest.merge_dropsNearDuplicatesAndSorts` (30 s window) | Have |
 

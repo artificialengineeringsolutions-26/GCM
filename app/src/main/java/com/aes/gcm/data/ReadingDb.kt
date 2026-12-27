@@ -87,6 +87,13 @@ internal class ReadingDb(context: Context) :
         for (t in timesMs) writableDatabase.delete("readings", "time_ms = ?", arrayOf(t.toString()))
     }
 
+    override fun newestSensor(limitMs: Long, sureOnly: Boolean): Long? =
+        readableDatabase.rawQuery(
+            "SELECT MAX(time_ms) FROM readings WHERE source = '${ReadingSource.SENSOR}' AND time_ms <= ?" +
+                if (sureOnly) " AND time_ms NOT IN (SELECT time_ms FROM doubtful)" else "",
+            arrayOf(limitMs.toString()),
+        ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+
     override fun moveBack(source: String, fromMs: Long, byMs: Long) = inOneStep { db ->
         val times = ArrayList<Long>()
         db.rawQuery("SELECT time_ms FROM readings WHERE source = ? AND time_ms >= ? AND time_ms NOT IN (SELECT time_ms FROM doubtful) ORDER BY time_ms", arrayOf(source, fromMs.toString()))

@@ -13,11 +13,11 @@ import java.util.Locale
 object DirectSensor {
     /**
      * Stores every sample, whatever its time says (the repository dates none later than now), notes how far the
-     * phone's clock and the sensor disagree, and returns the text for the notification.
+     * phone's clock and the sensor disagree, and returns the text for the notification. [onDone] runs once they are stored, on another thread.
      */
-    fun store(samples: List<OttaiSample>, nowMs: Long): String? {
+    fun store(samples: List<OttaiSample>, nowMs: Long, onDone: () -> Unit = {}): String? {
         samples.lastOrNull { it.clockOffMs != null }?.let { ReadingRepository.noteClockOff(it.clockOffMs!!) }
-        ReadingRepository.addAll(samples.map { Reading(it.timeMs, it.mgdl, null, ReadingSource.SENSOR) })
+        ReadingRepository.addAll(samples.map { Reading(it.timeMs, it.mgdl, null, ReadingSource.SENSOR) }, onDone)
         val newest = samples.maxByOrNull { it.timeMs } ?: return null
         val at = SimpleDateFormat("H:mm", Locale.getDefault()).format(Date(minOf(newest.timeMs, nowMs)))
         return "${Glucose.format(newest.mgdl, Glucose.Unit.MGDL)} mg/dL at $at · ${ReadingSource.label(ReadingSource.SENSOR).lowercase(Locale.US)}" +

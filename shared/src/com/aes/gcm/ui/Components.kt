@@ -101,13 +101,15 @@ fun Header(
     ageText: String?,
     source: String?,
     onToggleUnit: () -> Unit,
+    stopped: String? = null,
 ) {
     Column(
         Modifier
             .fillMaxWidth()
             .background(
+                // Grey, not the app's colours, for as long as the sensor has stopped.
                 Brush.linearGradient(
-                    listOf(GcmColors.Teal, GcmColors.BlueLight, GcmColors.Blue),
+                    if (stopped != null) listOf(GcmColors.StoppedPage, GcmColors.StoppedPage) else listOf(GcmColors.Teal, GcmColors.BlueLight, GcmColors.Blue),
                     start = Offset(0f, 1200f),
                     end = Offset(1200f, 0f),
                 ),
@@ -121,6 +123,10 @@ fun Header(
             TextButton(onClick = onToggleUnit) {
                 Text(unit.label, color = Color.White, fontSize = 15.sp)
             }
+        }
+        if (stopped != null) {
+            StoppedTop(stopped, value, arrow, unit, ageText, source)
+            return@Column
         }
         Spacer(Modifier.height(36.dp))
         Row(verticalAlignment = Alignment.Bottom) {
@@ -148,6 +154,42 @@ fun Header(
             fontSize = 14.sp,
             modifier = Modifier.padding(top = 6.dp, bottom = 22.dp),
         )
+    }
+}
+
+/**
+ * The top while the sensor has stopped. First the words, as large as they need to be. A number from another app
+ * stands in a white box, smaller and dark, under the name of its source, so it cannot pass for the sensor's.
+ */
+@Composable
+private fun StoppedTop(stopped: String, value: String?, arrow: String, unit: Glucose.Unit, ageText: String?, source: String?) {
+    Text(
+        stopped,
+        color = Color.White,
+        fontSize = 24.sp,
+        lineHeight = 31.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
+            .background(GcmColors.Stopped, RoundedCornerShape(12.dp))
+            .padding(16.dp),
+    )
+    if (value == null) {
+        Text("– –", color = Color.White, fontSize = 76.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+        Text("There is no current reading.", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 22.dp))
+        return
+    }
+    Column(
+        Modifier
+            .padding(top = 14.dp, bottom = 22.dp)
+            .fillMaxWidth()
+            .background(Color.White, RoundedCornerShape(12.dp))
+            .padding(16.dp),
+    ) {
+        Text(source.orEmpty(), color = GcmColors.StoppedPage, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+        Text("$value ${unit.label} $arrow".trim(), color = GcmColors.StoppedPage, fontSize = 36.sp, lineHeight = 44.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(ageText.orEmpty(), color = GcmColors.StoppedPage, fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

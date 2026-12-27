@@ -18,6 +18,7 @@ internal class MemoryStore(stored: List<Reading> = emptyList()) : ReadingStore {
     val aside = sortedMapOf<Long, SetAside>()
     val doubtful = HashSet<Long>()
     override fun since(fromMs: Long) = rows.values.filter { it.timeMs >= fromMs }.map { it.copy(doubtfulTime = it.timeMs in doubtful) }
+    override fun newestSensor(limitMs: Long, sureOnly: Boolean) = since(0L).lastOrNull { it.source == ReadingSource.SENSOR && it.timeMs <= limitMs && !(sureOnly && it.doubtfulTime) }?.timeMs
     override fun sensorLaterThan(limitMs: Long) = rows.values.filter { it.timeMs > limitMs && it.source == ReadingSource.SENSOR }.map { it.timeMs }
     override fun markDoubtful(timesMs: List<Long>) { doubtful += timesMs }
     override fun insert(readings: List<Reading>) = readings.forEach { rows[it.timeMs] = it }

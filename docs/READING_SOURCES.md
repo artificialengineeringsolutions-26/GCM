@@ -36,6 +36,19 @@ A refused app that Android names appears with an **Allow** button. The check use
 
 **Fresh** is the app's own rule, the same everywhere: not later than now, and not older than **15 minutes** (`Glucose.STALE_MS`). The notification carries sensor readings only.
 
+**When the sensor has stopped.** Once this phone has had a reading from a sensor of its own, and the last one is no longer fresh, the screen says so at the very top, for as long as that is so and with the switch in either position: **"No reading from the sensor since 14:05, 22 minutes ago"**.
+
+| | Switch off, another app is sending | Switch on, or nothing else is sending |
+|---|---|---|
+| Top of the screen | White words on red, then the header in grey, not in the app's colours | The same |
+| The number | Smaller, dark, in a white box, under **"From another app. Not checked against the sensor."**, with its own time and age | Dashes, and "There is no current reading." |
+| Notification | The same words. The sensor's last number is gone, and another app's number is never there | The same |
+
+- It is known after a restart too: the last reading is looked up in all that is stored, however old.
+- Someone who only uses another app never sees it. Someone who changed from a sensor on this phone to another app **does**, until the sensor's readings are cleaned up.
+- After a clock set back by more than 5 minutes, the time of the last reading cannot be told. Then it says "No reading from the sensor since this phone's clock was changed".
+- There is no sound and no alarm. The notification looks at the time each minute, and when the screen goes on. While the phone sleeps it can be late.
+
 **The chart's figures and Time in Range** go by the period they cover (3, 8, 12 or 24 hours, or today):
 
 - The sensor gave at least one reading in the period: only the sensor's readings are used. The others are left out, the screen says how many, and the chart draws them apart as grey rings with a legend. The finger cannot pick them.
@@ -61,11 +74,13 @@ When a sensor reading and one from another source are less than 30 seconds apart
 |---|---|
 | Up to 2 minutes apart from the sensor | Normal, no message |
 | More than 2 minutes apart, behind or ahead | **Every sensor reading still shows.** The screen says by how much the phone and the sensor disagree, and to check the date and time. So does the notification, in short |
-| Set back | Nothing stored counts as current until a new reading comes, because a reading from yesterday at this hour would pass for the current one. Sensor readings later than the clock stay stored, and the screen says how many. They are back by themselves when the clock is right |
+| Set back by up to 5 minutes | An ordinary correction. Nothing is set aside, for the sensor or another app. The readings since the app last noted the clock move back by as much, so the last one stays on the screen at its true age and the next one follows it. A source that dates its readings by a clock of its own keeps its times |
+| Another time zone, daylight saving | Changes no reading: times are stored without a time zone |
+| Set back by more than 5 minutes | Nothing stored counts as current until a new reading comes, because a reading from yesterday at this hour would pass for the current one. Sensor readings later than the clock stay stored, and the screen says how many. They are back by themselves when the clock is right |
 | Set ahead | Old readings go stale. New sensor readings show. Nothing is deleted |
 
 - The message compares two clocks and cannot tell which one is wrong. If the start time that Ottai gives for a sensor is off, the message shows although the phone is right. `[VERIFY with a live sensor]`
-- **How a clock change is seen while the app runs:** the clock moved by over 10 seconds more, or less, than the time that really passed since the last look. The phone counts that time apart from its clock.
+- **How a clock change is seen while the app runs:** the clock moved by over 10 seconds more, or less, than the time that really passed since the last look. The phone counts that time apart from its clock. The last look is stored, so this also works when the app was closed, but not when the phone was restarted in between.
 - **How a clock that is behind is seen at start:** a stored sensor reading is later than the clock, or one from outside by more than 5 minutes.
 - A reading that was stored with a time later than the clock is never taken for the current one afterwards, only drawn in the chart. After a correction the screen can show dashes until the next reading, about a minute.
 - **Clean-up does not trust the clock.** A clock that jumps ahead leaves a gap of days without readings. So the app counts days that **hold** readings. A reading is deleted only when 97 later days hold readings, and it is over 90 days older than the newest. The 7 spare days cover a wrong clock: only readings on more than 7 wrong dates could bring a deletion forward, by a day for each. Someone with few readings keeps them for longer.
@@ -73,6 +88,8 @@ When a sensor reading and one from another source are less than 30 seconds apart
 ## 6. What this does not do
 
 - With the switch off, a made-up reading dated **now** is still accepted. It is the main number only when the sensor has no fresh reading, and then it says "From another app" or "Imported". In a period with sensor readings it is in no figure.
+- After a restart of the **phone** together with a clock set back by up to 5 minutes, the sensor's last readings wait until their time has come, with dashes until the next reading.
+- If the clock was right and is set back to a wrong time, the last readings move to that wrong time too, by 5 minutes at most.
 - An allowed app can send anything.
 - Two readings from other sources, less than 30 seconds apart: the first one stays.
 - Sensor readings taken while the clock was wrong keep the wrong time, so for that stretch the chart is out by as much.
