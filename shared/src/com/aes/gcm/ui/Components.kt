@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aes.gcm.data.Basis
 import com.aes.gcm.data.Glucose
 
 import com.aes.gcm.data.Reading
@@ -47,7 +48,7 @@ private val SPANS = listOf("3h" to 3, "8h" to 8, "12h" to 12, "24h" to 24)
 @Composable
 fun ChartCard(readings: List<Reading>, now: Long, unit: Glucose.Unit) {
     var spanHours by remember { mutableStateOf(3) }
-    val latest = readings.lastOrNull()
+    val basis = remember(readings, spanHours, now) { Basis(readings.filter { it.timeMs in (now - spanHours * 3_600_000L)..now }) }
     WhiteCard {
         Row(
             Modifier
@@ -77,12 +78,18 @@ fun ChartCard(readings: List<Reading>, now: Long, unit: Glucose.Unit) {
         }
         Text("Current glucose", fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Text(
-            if (latest == null) "● No data" else "● ${readings.count { it.timeMs in (now - spanHours * 3_600_000L)..now }} readings in view",
+            if (basis.used.isEmpty()) "● No data in view" else "● ${basis.used.size} readings in view. ${basis.note.orEmpty()}",
             color = GcmColors.TextMuted,
             fontSize = 14.sp,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        GlucoseChart(readings, spanHours * 3_600_000L, now, unit)
+        if (basis.leftOut.isNotEmpty()) {
+            Text(
+                "○ ${basis.leftOut.size} from another app or imported: drawn as grey rings, in no figure",
+                color = GcmColors.TextMuted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+        GlucoseChart(basis, spanHours * 3_600_000L, now, unit)
     }
 }
 
@@ -145,7 +152,9 @@ fun Header(
 }
 
 @Composable
-fun TirCard(stats: Glucose.RangeStats) {
+fun TirCard(today: List<Reading>) {
+    val basis = remember(today) { Basis(today) }
+    val stats = Glucose.stats(basis.used)
     WhiteCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -168,6 +177,9 @@ fun TirCard(stats: Glucose.RangeStats) {
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                basis.note?.let {
+                    Text(it, color = GcmColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp, end = 8.dp))
+                }
             }
             Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
                 val pct = stats.tirPercent

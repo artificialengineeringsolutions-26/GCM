@@ -1,5 +1,6 @@
 package com.aes.gcm
 
+import com.aes.gcm.data.Basis
 import com.aes.gcm.data.Glucose
 import com.aes.gcm.data.Reading
 import com.aes.gcm.data.ReadingRepository
@@ -212,6 +213,47 @@ class EntryPointsTest {
     @Test fun madeUpHundredEveryTenSeconds_neverReplacesTheSensor_byBroadcast() { for (m in listOf(1, 5, 15)) { start(); hundredEveryTenSeconds(m) { broadcast(100.0, it) } } }
 
     @Test fun madeUpHundredEveryTenSeconds_neverReplacesTheSensor_byImport() { for (m in listOf(1, 5)) { start(); hundredEveryTenSeconds(m) { importer(100.0 to it).whenTheAppOpens() } } }
+
+    // ---------- the figures ----------
+
+    private fun period(hours: Int) = Basis(ReadingRepository.readings.value.filter { it.timeMs in (now - hours * 60 * min)..now })
+    private fun today() = Basis(Glucose.today(ReadingRepository.readings.value, now))
+    private fun average(b: Basis) = b.used.map { it.mgdl }.average()
+
+    /** The reviewer's stream: the sensor falls below the range and back, while another source says 100 every 10 seconds. */
+    @Test fun madeUpHundredEveryTenSeconds_isInNoFigure() {
+        now = now / (24 * 60 * min) * (24 * 60 * min) + 12 * 60 * min + 4 * 60 * min; val at = now // well inside one day, in most zones
+        for (everyMin in listOf(1, 5, 15)) for (way in 0..2) {
+            fun run(withStream: Boolean): Triple<Glucose.RangeStats, Double, List<Pair<Long, Double>>> {
+                now = at; start()
+                for (step in 0 until 6 * 60) {
+                    if (withStream && way == 0) broadcast(100.0, now)
+                    if (withStream && way == 1) importer(100.0 to now).whenTheAppOpens()
+                    if (withStream && way == 2) { broadcast(100.0, now); importer(100.0 to now - 4_000).whenTheAppOpens() }
+                    if (step % (6 * everyMin) == 0) sensor(50.0 + step / 6)
+                    pass(10_000)
+                }
+                if (withStream) assertTrue("the stream did get in", today().leftOut.isNotEmpty())
+                return Triple(Glucose.stats(today().used), average(today()), period(3).used.map { it.timeMs to it.mgdl })
+            }
+            assertEquals("every $everyMin min, way $way", run(false), run(true))
+            assertTrue(today().note!!.startsWith("From the sensor. ")); assertTrue(today().note!!.endsWith("from other sources left out."))
+        }
+    }
+
+    @Test fun figuresWithoutTheSensor_sayWhatTheyRestOn() {
+        assertNull(today().note)
+        broadcast(100.0, now); assertEquals("Rests on readings from another app, not on the sensor", today().note); assertEquals(1, today().used.size)
+        start(); importer(100.0 to now).whenTheAppOpens(); assertEquals("Rests on imported readings, not on the sensor", today().note)
+        pass(60_000); broadcast(100.0, now); assertEquals("Rests on readings from other sources, not on the sensor", today().note)
+        sensor(50.0); assertEquals(listOf(50.0), today().used.map { it.mgdl }); assertEquals("From the sensor. 1 reading from other sources left out.", today().note)
+    }
+
+    @Test fun eachPeriod_goesByItsOwnReadings() {
+        sensor(50.0); pass(5 * 60 * min); broadcast(100.0, now)
+        assertEquals("the last 3 hours hold no sensor reading", listOf(100.0), period(3).used.map { it.mgdl }); assertFalse(period(3).restsOnSensor)
+        assertEquals("the last 8 hours do", listOf(50.0), period(8).used.map { it.mgdl })
+    }
 
     @Test fun anotherApp_isUsedOnlyWhenTheSensorReadingIsStale_andIsLabelled() {
         sensor(50.0); pass(15 * min); broadcast(100.0, now)

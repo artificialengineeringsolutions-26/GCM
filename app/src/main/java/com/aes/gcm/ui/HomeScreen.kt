@@ -97,7 +97,6 @@ fun HomeScreen() {
     val currentFrom by ReadingRepository.currentFrom.collectAsStateWithLifecycle()
     val latest = ReadingTime.current(readings, now, currentFrom)
     val top = shown(readings, now, unit, currentFrom)
-    val todayStats = Glucose.stats(Glucose.today(readings, now))
 
     Column(
         Modifier
@@ -120,7 +119,7 @@ fun HomeScreen() {
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(14.dp))
             NoticesCard(sourceState, ahead, unit, onPutBack = ReadingRepository::putBack)
-            TirCard(todayStats)
+            TirCard(Glucose.today(readings, now))
             Spacer(Modifier.height(14.dp))
             ChartCard(readings, now, unit)
             Spacer(Modifier.height(14.dp))

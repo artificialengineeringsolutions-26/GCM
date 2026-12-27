@@ -18,14 +18,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aes.gcm.data.Basis
 import com.aes.gcm.data.Glucose
-import com.aes.gcm.data.Reading
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,12 +34,12 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Glucose chart for the last [spanMs], with the 70–180 target band, grid lines and a
+ * Glucose chart of [basis], the readings of the last [spanMs], with the 70–180 target band, grid lines and a
  * touch cursor that shows the reading under your finger.
  */
 @Composable
 fun GlucoseChart(
-    readings: List<Reading>,
+    basis: Basis,
     spanMs: Long,
     nowMs: Long,
     unit: Glucose.Unit,
@@ -47,8 +48,9 @@ fun GlucoseChart(
     val measurer = rememberTextMeasurer()
     var touchX by remember { mutableStateOf<Float?>(null) }
     val start = nowMs - spanMs
-    val visible = remember(readings, start) { readings.filter { it.timeMs in start..nowMs } }
-    val yMax = max(250.0, (visible.maxOfOrNull { it.mgdl } ?: 0.0) + 20.0)
+    // The finger picks from these only. What was left out is drawn apart, and never read out as a value.
+    val visible = basis.used
+    val yMax = max(250.0, ((visible + basis.leftOut).maxOfOrNull { it.mgdl } ?: 0.0) + 20.0)
     val gridValues = if (unit == Glucose.Unit.MGDL) listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0)
     else listOf(3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0).map { it * Glucose.MGDL_PER_MMOL }
     val labelStyle = TextStyle(color = GcmColors.TextMuted, fontSize = 11.sp)
@@ -113,6 +115,9 @@ fun GlucoseChart(
 
             // Readings
             val dot = if (spanMs <= 3 * 3_600_000L) 3.dp.toPx() else 2.dp.toPx()
+            for (r in basis.leftOut) {
+                drawCircle(Color(0xFF9AA0A8), dot, Offset(x(r.timeMs), y(r.mgdl)), style = Stroke(width = 1.dp.toPx()))
+            }
             for (r in visible) {
                 drawCircle(colorFor(r.mgdl), dot, Offset(x(r.timeMs), y(r.mgdl)))
             }
